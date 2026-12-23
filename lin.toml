@@ -1,0 +1,10 @@
+[package]
+name = "anim"
+version = "0.1.0"
+lin = ">=0.20.0"
+entry = "src"
+description = "Zero-dependency, pure-Lin, deterministic @NoGC Robert Penner easing functions, tweens, keyframe tracks, and event timelines."
+description_zh = "零依赖、纯 Lin、确定性的 @NoGC Robert Penner 缓动函数、补间动画、关键帧轨道与事件时间线库。"
+license = "Apache-2.0"
+
+[dependencies]

@@ -1,0 +1,246 @@
+//! Deterministic multi-tween and named-event timeline with zero system clock access.
+
+import core.math
+
+/// A scheduled named event on a `Timeline`.
+pub struct TimelineEvent {
+	pub timeMs: F64
+	pub name: String
+	fired: Bool
+}
+
+/// A named `Tween` scheduled at an offset within a `Timeline`.
+pub struct TimelineEntry {
+	pub name: String
+	pub startMs: F64
+	pub tween: Tween
+}
+
+/// Coordinates multiple parallel tweens and one-shot named events driven strictly by `dtMs`.
+pub struct Timeline {
+	timeMs: F64
+	entries: List[TimelineEntry]
+	events: List[TimelineEvent]
+	eventsSorted: Bool
+	nextEventIdx: I64
+}
+
+/// Stable O(N log N) bottom-up merge sort by ascending `timeMs`.
+fun SortEventsStable(var events: List[TimelineEvent]) {
+	let n = events.Len()
+	if n <= 1 { return }
+	var scratch = List[TimelineEvent].WithCapacity(n)
+	var k: I64 = 0
+	for k < n {
+		scratch.Push(events[k])
+		k += 1
+	}
+	var width: I64 = 1
+	for width < n {
+		var left: I64 = 0
+		for left < n {
+			var mid = left + width
+			if mid > n {
+				mid = n
+			}
+			var right = left + 2 * width
+			if right > n {
+				right = n
+			}
+			var i = left
+			var j = mid
+			var dst = left
+			for i < mid && j < right {
+				if events[i].timeMs <= events[j].timeMs {
+					scratch[dst] = events[i]
+					i += 1
+				} else {
+					scratch[dst] = events[j]
+					j += 1
+				}
+				dst += 1
+			}
+			for i < mid {
+				scratch[dst] = events[i]
+				i += 1
+				dst += 1
+			}
+			for j < right {
+				scratch[dst] = events[j]
+				j += 1
+				dst += 1
+			}
+			left = right
+		}
+		var copyIdx: I64 = 0
+		for copyIdx < n {
+			events[copyIdx] = scratch[copyIdx]
+			copyIdx += 1
+		}
+		width *= 2
+	}
+}
+
+def Timeline {
+	/// Creates an empty timeline starting at `0.0` ms.
+	pub fun New() -> Timeline {
+		Timeline{
+			timeMs: 0.0
+			entries: []
+			events: []
+			eventsSorted: true
+			nextEventIdx: 0
+		}
+	}
+
+	/// Adds a named tween starting at `startMs` milliseconds.
+	pub fun AddTween(var self, name: String, startMs: F64, tween: Tween) -> Unit ! AnimError {
+		if !math.IsFinite(startMs) || startMs < 0.0 {
+			return .Err(AnimError.New(.InvalidConfig, "tween startMs must be finite and >= 0"))
+		}
+		var entryTween = tween
+		let localTime = self.timeMs - startMs
+		if localTime <= 0.0 {
+			_ = entryTween.Seek(0.0)
+		} else {
+			_ = entryTween.Seek(localTime)
+		}
+		self.entries.Push(TimelineEntry{ name: name; startMs: startMs; tween: entryTween })
+		.Ok(.())
+	}
+
+	/// Schedules a one-shot named event at `timeMs` milliseconds.
+	///
+	/// Events added out of order are stably sorted by ascending `timeMs` before firing.
+	pub fun AddEvent(var self, timeMs: F64, name: String) -> Unit ! AnimError {
+		if !math.IsFinite(timeMs) || timeMs < 0.0 {
+			return .Err(AnimError.New(.InvalidConfig, "event timeMs must be finite and >= 0"))
+		}
+		let count = self.events.Len()
+		if count > 0 && timeMs < self.events[count - 1].timeMs {
+			self.eventsSorted = false
+		}
+		self.events.Push(TimelineEvent{ timeMs: timeMs; name: name; fired: false })
+		if !self.eventsSorted {
+			self.nextEventIdx = 0
+		}
+		.Ok(.())
+	}
+
+	/// Advances the timeline by `dtMs` milliseconds and returns newly fired event names
+	/// in ascending timestamp order (each event fires at most once).
+	///
+	/// Non-finite or negative `dtMs` values are safely ignored.
+	pub fun Update(var self, dtMs: F64) -> List[String] {
+		let fired: List[String] = []
+		if !math.IsFinite(dtMs) || dtMs < 0.0 { return fired }
+		if !self.eventsSorted {
+			SortEventsStable(var self.events)
+			self.eventsSorted = true
+			self.nextEventIdx = 0
+		}
+		let newTime = self.timeMs + dtMs
+		if !math.IsFinite(newTime) { return fired }
+		self.timeMs = newTime
+
+		let entryCount = self.entries.Len()
+		var i: I64 = 0
+		for i < entryCount {
+			var entry = self.entries[i]
+			let localTime = self.timeMs - entry.startMs
+			if localTime <= 0.0 {
+				_ = entry.tween.Seek(0.0)
+			} else {
+				_ = entry.tween.Seek(localTime)
+			}
+			self.entries[i] = entry
+			i += 1
+		}
+
+		let eventCount = self.events.Len()
+		var idx = self.nextEventIdx
+		for idx < eventCount {
+			var ev = self.events[idx]
+			if ev.timeMs > self.timeMs { break }
+			if !ev.fired {
+				ev.fired = true
+				self.events[idx] = ev
+				fired.Push(ev.name)
+			}
+			idx += 1
+		}
+		self.nextEventIdx = idx
+		fired
+	}
+
+	/// Resets timeline time to `0.0` ms, resets all tweens, and arms all events again.
+	pub fun Reset(var self) {
+		self.timeMs = 0.0
+		self.nextEventIdx = 0
+		let entryCount = self.entries.Len()
+		var i: I64 = 0
+		for i < entryCount {
+			var entry = self.entries[i]
+			entry.tween.Reset()
+			self.entries[i] = entry
+			i += 1
+		}
+		let eventCount = self.events.Len()
+		var j: I64 = 0
+		for j < eventCount {
+			var ev = self.events[j]
+			ev.fired = false
+			self.events[j] = ev
+			j += 1
+		}
+	}
+
+	/// Returns the current elapsed timeline time in milliseconds.
+	pub fun TimeMs(self) -> F64 {
+		self.timeMs
+	}
+
+	/// Returns `true` when every scheduled tween is done and every event has fired.
+	pub fun IsDone(self) -> Bool {
+		let entryCount = self.entries.Len()
+		var i: I64 = 0
+		for i < entryCount {
+			if !self.entries[i].tween.IsDone() { return false }
+			i += 1
+		}
+		let eventCount = self.events.Len()
+		var j: I64 = 0
+		for j < eventCount {
+			if !self.events[j].fired { return false }
+			j += 1
+		}
+		true
+	}
+
+	/// Returns the number of scheduled tweens.
+	pub fun TweenCount(self) -> I64 {
+		self.entries.Len()
+	}
+
+	/// Returns the number of scheduled events.
+	pub fun EventCount(self) -> I64 {
+		self.events.Len()
+	}
+
+	/// Returns the current value of the first tween matching `name`, or `.None`.
+	pub fun ValueOf(self, name: String) -> ?F64 {
+		let n = self.entries.Len()
+		var i: I64 = 0
+		for i < n {
+			if self.entries[i].name == name { return .Some(self.entries[i].tween.Value()) }
+			i += 1
+		}
+		.None
+	}
+
+	/// Returns the current value of the tween at `index`, or `.None` if out of bounds.
+	pub fun ValueAt(self, index: I64) -> ?F64 {
+		if index < 0 || index >= self.entries.Len() { return .None }
+		.Some(self.entries[index].tween.Value())
+	}
+}

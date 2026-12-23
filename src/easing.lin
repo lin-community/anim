@@ -1,0 +1,86 @@
+//! Pure, deterministic, `@NoGC` Robert Penner easing functions (`F64`).
+//!
+//! All functions clamp normalized progress `t` into `[0.0, 1.0]`; `NaN` maps
+//! safely to `0.0`, `t <= 0.0` returns exact `0.0`, and `t >= 1.0` returns
+//! exact `1.0`. Overshooting curves (`BackIn`, `BackOut`, `BackInOut`) may
+//! return values outside `[0.0, 1.0]` for interior `t`.
+
+@file:NoGC
+
+import core.math
+
+const BACK_C1: F64 = 1.70158
+const BACK_C2: F64 = 2.5949095
+const BACK_C3: F64 = 2.70158
+
+/// Supported Robert Penner easing curves.
+pub enum Easing {
+	Linear
+	QuadIn
+	QuadOut
+	QuadInOut
+	CubicIn
+	CubicOut
+	CubicInOut
+	SineIn
+	SineOut
+	SineInOut
+	BackIn
+	BackOut
+	BackInOut
+}
+
+/// Static `.rodata` list of all 13 easing curves in canonical declaration order.
+pub const ALL_EASINGS: Slice[Easing] = [.Linear, .QuadIn, .QuadOut, .QuadInOut, .CubicIn, .CubicOut, .CubicInOut, .SineIn, .SineOut, .SineInOut, .BackIn, .BackOut, .BackInOut]
+
+/// Evaluates easing curve `e` at normalized progress `t`, clamping `t` to `[0.0, 1.0]`.
+pub fun ApplyEasing(e: Easing, t: F64) -> F64 {
+	if math.IsNaN(t) || t <= 0.0 { return 0.0 }
+	if t >= 1.0 { return 1.0 }
+	match e {
+		.Linear => t
+		.QuadIn => t * t
+		.QuadOut => {
+			let k = 1.0 - t
+			1.0 - k * k
+		}
+		.QuadInOut => {
+			if t < 0.5 {
+				2.0 * t * t
+			} else {
+				let k = -2.0 * t + 2.0
+				1.0 - k * k * 0.5
+			}
+		}
+		.CubicIn => t * t * t
+		.CubicOut => {
+			let k = 1.0 - t
+			1.0 - k * k * k
+		}
+		.CubicInOut => {
+			if t < 0.5 {
+				4.0 * t * t * t
+			} else {
+				let k = -2.0 * t + 2.0
+				1.0 - k * k * k * 0.5
+			}
+		}
+		.SineIn => 1.0 - math.Cos(t * math.HALF_PI)
+		.SineOut => math.Sin(t * math.HALF_PI)
+		.SineInOut => -(math.Cos(math.PI * t) - 1.0) * 0.5
+		.BackIn => BACK_C3 * t * t * t - BACK_C1 * t * t
+		.BackOut => {
+			let k = t - 1.0
+			1.0 + BACK_C3 * k * k * k + BACK_C1 * k * k
+		}
+		.BackInOut => {
+			if t < 0.5 {
+				let k = 2.0 * t
+				k * k * ((BACK_C2 + 1.0) * k - BACK_C2) * 0.5
+			} else {
+				let k = 2.0 * t - 2.0
+				(k * k * ((BACK_C2 + 1.0) * k + BACK_C2) + 2.0) * 0.5
+			}
+		}
+	}
+}

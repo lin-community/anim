@@ -1,0 +1,485 @@
+@file:When(BuildTarget.IS_TEST)
+
+import core.math
+import std.testing
+
+fun AssertNear(t: ^testing.Test, actual: F64, expected: F64, eps: F64, label: String) {
+	let diff = math.Abs(actual - expected)
+	if math.IsNaN(actual) || diff > eps {
+		t.Fail(label + ": expected " + expected.ToString() + ", got " + actual.ToString() + " (diff=" + diff.ToString() + ")")
+	}
+}
+
+fun NaiveTrackSample(keys: List[Keyframe], timeMs: F64) -> F64 {
+	let n = keys.Len()
+	if n == 1 || math.IsNaN(timeMs) || timeMs <= keys[0].timeMs {
+		return keys[0].value
+	}
+	if timeMs >= keys[n - 1].timeMs { return keys[n - 1].value }
+	var i: I64 = 0
+	for i + 1 < n {
+		if timeMs >= keys[i].timeMs && timeMs <= keys[i + 1].timeMs {
+			let span = keys[i + 1].timeMs - keys[i].timeMs
+			let u = (timeMs - keys[i].timeMs) / span
+			return math.Lerp(keys[i].value, keys[i + 1].value, ApplyEasing(keys[i].easing, u))
+		}
+		i += 1
+	}
+	keys[n - 1].value
+}
+
+// --- Layer 3 (placed first per C19): 4-worker concurrent --race safety ---
+
+@Test
+fun TestConcurrentRace4Workers(t: ^testing.Test) {
+	let sharedKeys: List[Keyframe] = [Keyframe{ timeMs: 0.0; value: 0.0; easing: .Linear }, Keyframe{ timeMs: 250.0; value: 50.0; easing: .QuadInOut }, Keyframe{ timeMs: 600.0; value: -25.0; easing: .CubicOut }, Keyframe{ timeMs: 1000.0; value: 100.0; easing: .BackOut }]
+	let sharedTrack = t.AssertOk(Track.New(sharedKeys))
+	let tasks: List[Task[Bool]] = []
+
+	var w: I64 = 0
+	for w < 4 {
+		let workerId = w
+		tasks.Push(spawn {
+			var ok = true
+			var tw = match Tween.New(0.0, 100.0, 400.0, .SineInOut, .PingPong) {
+				.Ok(v) => v
+				.Err(_) => {
+					ok = false
+					Tween{
+						from: 0.0
+						to: 1.0
+						durationMs: 1.0
+						delayMs: 0.0
+						easing: .Linear
+						mode: .Once
+						elapsedMs: 0.0
+						progress: 0.0
+						value: 0.0
+						done: true
+					}
+				}
+			}
+			var tl = Timeline.New()
+			match Tween.New(0.0, 10.0, 200.0, .QuadOut, .Once) {
+				.Ok(twA) => {
+					_ = tl.AddTween("a", 0.0, twA)
+				}
+				.Err(_) => {
+					ok = false
+				}
+			}
+			_ = tl.AddEvent(50.0, "e1")
+			_ = tl.AddEvent(150.0, "e2")
+
+			var firedTotal: I64 = 0
+			var step: I64 = 0
+			for step < 500 {
+				let eased = ApplyEasing(ALL_EASINGS[(step + workerId) % 13], (step % 101) as F64 / 100.0)
+				let sampled = sharedTrack.Sample(((step * 7 + workerId * 13) % 1100) as F64)
+				let tv = tw.Update(2.0)
+				let events = tl.Update(1.0)
+				firedTotal += events.Len()
+				if math.IsNaN(eased) || math.IsInf(eased) || math.IsNaN(sampled) || math.IsNaN(tv) {
+					ok = false
+				}
+				step += 1
+			}
+			if firedTotal != 2 || !tl.IsDone() {
+				ok = false
+			}
+			// WORKAROUND(lin): see LIN_ISSUES.md #ISSUE-057 (tail expression only in spawn)
+			ok
+		})
+
+		w += 1
+	}
+
+	var allOk = true
+	var received: I64 = 0
+	for received < tasks.Len() {
+		if !tasks[received].Join() {
+			allOk = false
+		}
+		received += 1
+	}
+	t.Assert(allOk, "all 4 concurrent workers must succeed with zero NaN and exact event counts")
+}
+
+// --- Layer 1: All 13 easings at t = 0 / 0.5 / 1, out-of-range clamp, symmetry ---
+
+@Test
+fun TestAll13EasingsEndpointsAndMidpoint(t: ^testing.Test) {
+	let eps = 1e-6
+	let s2 = math.SQRT2 * 0.5
+	let expectedMid: List[F64] = [0.5, 0.25, 0.75, 0.5, 0.125, 0.875, 0.5, 1.0 - s2, s2, 0.5, -0.0876975, 1.0876975, 0.5]
+	// Linear
+	// QuadIn
+	// QuadOut
+	// QuadInOut
+	// CubicIn
+	// CubicOut
+	// CubicInOut
+	// SineIn
+	// SineOut
+	// SineInOut
+	// BackIn
+	// BackOut
+	// BackInOut
+
+	t.Equal(ALL_EASINGS.Len(), 13)
+	var i: I64 = 0
+	for i < ALL_EASINGS.Len() {
+		let e = ALL_EASINGS[i]
+		let tag = "easing[" + i.ToString() + "]"
+		AssertNear(t, ApplyEasing(e, 0.0), 0.0, eps, tag + " t=0")
+		AssertNear(t, ApplyEasing(e, 0.5), expectedMid[i], eps, tag + " t=0.5")
+		AssertNear(t, ApplyEasing(e, 1.0), 1.0, eps, tag + " t=1")
+		// Out-of-range clamping.
+		AssertNear(t, ApplyEasing(e, -10.0), 0.0, eps, tag + " t=-10")
+		AssertNear(t, ApplyEasing(e, -0.001), 0.0, eps, tag + " t=-0.001")
+		AssertNear(t, ApplyEasing(e, 1.001), 1.0, eps, tag + " t=1.001")
+		AssertNear(t, ApplyEasing(e, 100.0), 1.0, eps, tag + " t=100")
+		i += 1
+	}
+
+	// Verify Back curves actually overshoot within (0, 1).
+	t.Assert(ApplyEasing(.BackIn, 0.4) < 0.0, "BackIn must overshoot below 0")
+	t.Assert(ApplyEasing(.BackOut, 0.6) > 1.0, "BackOut must overshoot above 1")
+	t.Assert(ApplyEasing(.BackInOut, 0.2) < 0.0, "BackInOut must overshoot below 0 early")
+	t.Assert(ApplyEasing(.BackInOut, 0.8) > 1.0, "BackInOut must overshoot above 1 late")
+
+	// Verify In/Out duality: fOut(t) == 1 - fIn(1 - t).
+	var k: I64 = 0
+	for k <= 20 {
+		let u = k as F64 / 20.0
+		AssertNear(t, ApplyEasing(.QuadOut, u), 1.0 - ApplyEasing(.QuadIn, 1.0 - u), 1e-12, "Quad duality")
+		AssertNear(t, ApplyEasing(.CubicOut, u), 1.0 - ApplyEasing(.CubicIn, 1.0 - u), 1e-12, "Cubic duality")
+		AssertNear(t, ApplyEasing(.SineOut, u), 1.0 - ApplyEasing(.SineIn, 1.0 - u), 1e-12, "Sine duality")
+		AssertNear(t, ApplyEasing(.BackOut, u), 1.0 - ApplyEasing(.BackIn, 1.0 - u), 1e-12, "Back duality")
+		k += 1
+	}
+}
+
+// --- Layer 1: Tween modes (Once / Loop / PingPong) and delay ---
+
+@Test
+fun TestTweenModesAndDelay(t: ^testing.Test) {
+	// Once with delay.
+	var onceTw = t.AssertOk(Tween.FromConfig(TweenConfig{
+		from: 10.0
+		to: 110.0
+		durationMs: 200.0
+		delayMs: 100.0
+		easing: .Linear
+		mode: .Once
+	}))
+	AssertNear(t, onceTw.Value(), 10.0, 1e-9, "initial value")
+	AssertNear(t, onceTw.Update(50.0), 10.0, 1e-9, "during delay")
+	t.Assert(!onceTw.IsDone(), "not done during delay")
+	AssertNear(t, onceTw.Update(100.0), 35.0, 1e-9, "25% through active duration")
+	AssertNear(t, onceTw.Update(50.0), 60.0, 1e-9, "50% through active duration")
+	AssertNear(t, onceTw.Update(500.0), 110.0, 1e-9, "clamped after completion")
+	t.Assert(onceTw.IsDone(), "once tween done")
+	AssertNear(t, onceTw.Progress(), 1.0, 1e-9, "progress == 1")
+	onceTw.Reset()
+	t.Assert(!onceTw.IsDone(), "reset clears done")
+	AssertNear(t, onceTw.ElapsedMs(), 0.0, 1e-9, "reset clears elapsedMs")
+
+	// Loop.
+	var loopTw = t.AssertOk(Tween.New(0.0, 100.0, 100.0, .Linear, .Loop))
+	AssertNear(t, loopTw.Update(25.0), 25.0, 1e-9, "loop 25")
+	AssertNear(t, loopTw.Update(100.0), 25.0, 1e-9, "loop 125 wraps to 25")
+	AssertNear(t, loopTw.Update(250.0), 75.0, 1e-9, "loop 375 wraps to 75")
+	t.Assert(!loopTw.IsDone(), "loop never finishes")
+
+	// PingPong.
+	var ppTw = t.AssertOk(Tween.New(0.0, 100.0, 100.0, .Linear, .PingPong))
+	AssertNear(t, ppTw.Update(50.0), 50.0, 1e-9, "pingpong forward 50")
+	AssertNear(t, ppTw.Update(50.0), 100.0, 1e-9, "pingpong peak 100")
+	AssertNear(t, ppTw.Update(50.0), 50.0, 1e-9, "pingpong backward 50")
+	AssertNear(t, ppTw.Update(50.0), 0.0, 1e-9, "pingpong trough 0")
+	AssertNear(t, ppTw.Update(30.0), 30.0, 1e-9, "pingpong second cycle 30")
+	t.Assert(!ppTw.IsDone(), "pingpong never finishes")
+	AssertNear(t, ppTw.SampleAt(150.0), 50.0, 1e-9, "SampleAt stateless")
+}
+
+// --- Layer 1 + Differential: Track keyframe sampling ---
+
+@Test
+fun TestTrackSamplingAndDifferential(t: ^testing.Test) {
+	// Single-keyframe track always returns that key's value.
+	let single = t.AssertOk(Track.New([Keyframe{ timeMs: 50.0; value: 42.0 }]))
+	AssertNear(t, single.Sample(0.0), 42.0, 1e-9, "single before")
+	AssertNear(t, single.Sample(50.0), 42.0, 1e-9, "single at")
+	AssertNear(t, single.Sample(999.0), 42.0, 1e-9, "single after")
+	AssertNear(t, single.DurationMs(), 0.0, 1e-9, "single duration")
+	t.AssertNone(single.KeyAt(1))
+	t.AssertNone(single.KeyAt(-1))
+
+	// Multi-segment track with mixed easings compared against naive linear scan.
+	let keys: List[Keyframe] = []
+	var state: U64 = 0x123456789ABCDEFu64
+	var curTime: F64 = 0.0
+	var i: I64 = 0
+	for i < 32 {
+		state = state * 6364136223846793005u64 + 1442695040888963407u64
+		let dt = 10.0 + ((state >> 32u64) % 90u64) as F64
+		state = state * 6364136223846793005u64 + 1442695040888963407u64
+		let val = ((state >> 32u64) % 2000u64) as F64 - 1000.0
+		let easeIdx = ((state >> 16u64) % 13u64) as I64
+		if i > 0 {
+			curTime += dt
+		}
+		keys.Push(Keyframe{ timeMs: curTime; value: val; easing: ALL_EASINGS[easeIdx] })
+		i += 1
+	}
+	let track = t.AssertOk(Track.New(keys))
+	t.Equal(track.Len(), 32)
+
+	// Mutating caller's original list must not affect track.
+	keys[0] = Keyframe{ timeMs: -999.0; value: 999999.0; easing: .Linear }
+	let copyRef: List[Keyframe] = []
+	var c: I64 = 0
+	for c < 32 {
+		match track.KeyAt(c) {
+			.Some(kf) => copyRef.Push(kf)
+			.None => t.Fail("missing keyframe")
+		}
+		c += 1
+	}
+
+	// 500 deterministic differential probes including out-of-range and exact keys.
+	var p: I64 = 0
+	for p < 500 {
+		state = state * 6364136223846793005u64 + 1442695040888963407u64
+		let probe = ((state >> 32u64) % (curTime as U64 + 400u64)) as F64 - 200.0
+		let fast = track.Sample(probe)
+		let naive = NaiveTrackSample(copyRef, probe)
+		AssertNear(t, fast, naive, 1e-12, "differential probe " + p.ToString())
+		p += 1
+	}
+}
+
+// --- Layer 1: Timeline multi-tween & large single dtMs crossing multiple events ---
+
+@Test
+fun TestTimelineEventsAndMultiTween(t: ^testing.Test) {
+	var tl = Timeline.New()
+	let fade = t.AssertOk(Tween.New(0.0, 1.0, 400.0, .QuadOut, .Once))
+	let slide = t.AssertOk(Tween.New(-100.0, 0.0, 300.0, .Linear, .Once))
+	_ = t.AssertOk(tl.AddTween("fade", 0.0, fade))
+	_ = t.AssertOk(tl.AddTween("slide", 200.0, slide))
+
+	// Add events deliberately out of order, including duplicate timestamp stability.
+	_ = t.AssertOk(tl.AddEvent(400.0, "end_fade"))
+	_ = t.AssertOk(tl.AddEvent(100.0, "first"))
+	_ = t.AssertOk(tl.AddEvent(250.0, "mid_a"))
+	_ = t.AssertOk(tl.AddEvent(250.0, "mid_b"))
+	_ = t.AssertOk(tl.AddEvent(500.0, "final"))
+
+	// Single large step crosses first, mid_a, mid_b, end_fade — must emit ascending once each.
+	let fired1 = tl.Update(450.0)
+	t.Equal(fired1.Len(), 4)
+	t.Equal(fired1[0], "first")
+	t.Equal(fired1[1], "mid_a")
+	t.Equal(fired1[2], "mid_b")
+	t.Equal(fired1[3], "end_fade")
+	t.Assert(!tl.IsDone(), "final event and slide still pending")
+	AssertNear(t, tl.TimeMs(), 450.0, 1e-9, "timeMs == 450")
+
+	// Slide started at 200ms with 300ms duration -> 250/300 progress at t=450ms.
+	let fadeVal = t.AssertSome(tl.ValueOf("fade"))
+	let slideVal = t.AssertSome(tl.ValueOf("slide"))
+	AssertNear(t, fadeVal, 1.0, 1e-9, "fade completed")
+	AssertNear(t, slideVal, -100.0 + 100.0 * (250.0 / 300.0), 1e-9, "slide at 250/300")
+
+	// Advance past final event & slide completion; previous events must NOT re-fire.
+	let fired2 = tl.Update(100.0)
+	t.Equal(fired2.Len(), 1)
+	t.Equal(fired2[0], "final")
+	t.Assert(tl.IsDone(), "timeline completed")
+
+	let fired3 = tl.Update(100.0)
+	t.Equal(fired3.Len(), 0)
+
+	// Reset replays deterministically.
+	tl.Reset()
+	t.Assert(!tl.IsDone(), "reset clears done")
+	AssertNear(t, tl.TimeMs(), 0.0, 1e-9, "reset timeMs")
+	let fired4 = tl.Update(1000.0)
+	t.Equal(fired4.Len(), 5)
+	t.Equal(fired4[0], "first")
+	t.Equal(fired4[4], "final")
+	t.Assert(tl.IsDone(), "done after full replay")
+
+	// Timeline with a looping tween never reports IsDone.
+	var loopTl = Timeline.New()
+	_ = t.AssertOk(loopTl.AddTween("pulse", 0.0, t.AssertOk(Tween.New(0.0, 1.0, 100.0, .SineInOut, .Loop))))
+	_ = loopTl.Update(1000.0)
+	t.Assert(!loopTl.IsDone(), "timeline with loop tween is never done")
+}
+
+// --- Layer 2: Adversarial & invalid configuration matrix ---
+
+@Test
+fun TestAdversarialAndErrorCases(t: ^testing.Test) {
+	// Tween invalid durations and delays.
+	let eZero = t.AssertErr(Tween.New(0.0, 1.0, 0.0, .Linear, .Once))
+	match eZero.kind {
+		.InvalidConfig => {}
+		.BadKeys => t.Fail("expected InvalidConfig for duration=0")
+	}
+	let eNeg = t.AssertErr(Tween.New(0.0, 1.0, -50.0, .QuadIn, .Once))
+	match eNeg.kind {
+		.InvalidConfig => {}
+		.BadKeys => t.Fail("expected InvalidConfig for duration<0")
+	}
+	let eDelay = t.AssertErr(Tween.FromConfig(TweenConfig{
+		from: 0.0
+		to: 1.0
+		durationMs: 100.0
+		delayMs: -1.0
+	}))
+	match eDelay.kind {
+		.InvalidConfig => {}
+		.BadKeys => t.Fail("expected InvalidConfig for delay<0")
+	}
+	let nan = 0.0 / 0.0
+	let posInf = 1.0 / 0.0
+	let negInf = -1.0 / 0.0
+	_ = t.AssertErr(Tween.New(nan, 1.0, 100.0, .Linear, .Once))
+	_ = t.AssertErr(Tween.New(0.0, posInf, 100.0, .Linear, .Once))
+	_ = t.AssertErr(Tween.New(0.0, 1.0, nan, .Linear, .Once))
+	_ = t.AssertErr(Tween.New(0.0, 1.0, posInf, .Linear, .Once))
+
+	// ApplyEasing with NaN / +-Inf never returns NaN.
+	var i: I64 = 0
+	for i < ALL_EASINGS.Len() {
+		let e = ALL_EASINGS[i]
+		AssertNear(t, ApplyEasing(e, nan), 0.0, 1e-12, "NaN clamp")
+		AssertNear(t, ApplyEasing(e, negInf), 0.0, 1e-12, "-Inf clamp")
+		AssertNear(t, ApplyEasing(e, posInf), 1.0, 1e-12, "+Inf clamp")
+		i += 1
+	}
+
+	// Track bad keys: empty, unsorted, duplicate, non-finite.
+	let eEmpty = t.AssertErr(Track.New([]))
+	match eEmpty.kind {
+		.BadKeys => {}
+		.InvalidConfig => t.Fail("expected BadKeys for empty track")
+	}
+	let eUnsorted = t.AssertErr(Track.New([Keyframe{ timeMs: 100.0; value: 1.0 }, Keyframe{ timeMs: 50.0; value: 2.0 }]))
+	match eUnsorted.kind {
+		.BadKeys => {}
+		.InvalidConfig => t.Fail("expected BadKeys for unsorted track")
+	}
+	let eDup = t.AssertErr(Track.New([Keyframe{ timeMs: 100.0; value: 1.0 }, Keyframe{ timeMs: 100.0; value: 2.0 }]))
+	match eDup.kind {
+		.BadKeys => {}
+		.InvalidConfig => t.Fail("expected BadKeys for duplicate key time")
+	}
+	_ = t.AssertErr(Track.New([Keyframe{ timeMs: nan; value: 1.0 }]))
+	_ = t.AssertErr(Track.New([Keyframe{ timeMs: 0.0; value: posInf }]))
+
+	// Tween & Timeline ignore negative / NaN / Inf dtMs.
+	var tw = t.AssertOk(Tween.New(0.0, 100.0, 100.0, .Linear, .Once))
+	AssertNear(t, tw.Update(25.0), 25.0, 1e-9, "valid step")
+	AssertNear(t, tw.Update(-10.0), 25.0, 1e-9, "negative dtMs ignored")
+	AssertNear(t, tw.Update(nan), 25.0, 1e-9, "NaN dtMs ignored")
+	AssertNear(t, tw.Update(posInf), 25.0, 1e-9, "Inf dtMs ignored")
+	AssertNear(t, tw.ElapsedMs(), 25.0, 1e-9, "elapsedMs unchanged")
+
+	var tl = Timeline.New()
+	_ = t.AssertErr(tl.AddTween("bad", -1.0, tw))
+	_ = t.AssertErr(tl.AddEvent(-5.0, "bad"))
+	_ = t.AssertErr(tl.AddEvent(nan, "bad_nan"))
+	_ = t.AssertOk(tl.AddEvent(50.0, "ok"))
+	t.Equal(tl.Update(-10.0).Len(), 0)
+	t.Equal(tl.Update(nan).Len(), 0)
+	t.Equal(tl.Update(posInf).Len(), 0)
+	AssertNear(t, tl.TimeMs(), 0.0, 1e-9, "timeline timeMs unaffected by invalid dtMs")
+}
+
+// --- Layer 3: 10,000-step stress test (zero NaN, zero drift) ---
+
+@Test
+fun TestStress10kStepsNoNaNNoDrift(t: ^testing.Test) {
+	var onceTw = t.AssertOk(Tween.New(0.0, 1000.0, 10000.0, .CubicInOut, .Once))
+	var loopTw = t.AssertOk(Tween.New(0.0, 100.0, 100.0, .Linear, .Loop))
+	var ppTw = t.AssertOk(Tween.New(-50.0, 50.0, 200.0, .SineInOut, .PingPong))
+	var tl = Timeline.New()
+	_ = t.AssertOk(tl.AddTween("main", 0.0, t.AssertOk(Tween.New(0.0, 1000.0, 10000.0, .BackOut, .Once))))
+
+	var eIdx: I64 = 0
+	for eIdx < 100 {
+		_ = t.AssertOk(tl.AddEvent(((eIdx + 1) * 100) as F64, "ev_" + eIdx.ToString()))
+		eIdx += 1
+	}
+
+	var totalFired: I64 = 0
+	var step: I64 = 0
+	for step < 10000 {
+		let vOnce = onceTw.Update(1.0)
+		let vLoop = loopTw.Update(1.0)
+		let vPp = ppTw.Update(1.0)
+		let fired = tl.Update(1.0)
+		totalFired += fired.Len()
+		if !math.IsFinite(vOnce) || !math.IsFinite(vLoop) || !math.IsFinite(vPp) {
+			t.Fail("non-finite value at step " + step.ToString())
+		}
+		if vLoop < 0.0 || vLoop > 100.0 {
+			t.Fail("loop out of bounds at step " + step.ToString())
+		}
+		if vPp < -50.0 || vPp > 50.0 {
+			t.Fail("pingpong out of bounds at step " + step.ToString())
+		}
+		step += 1
+	}
+
+	AssertNear(t, onceTw.ElapsedMs(), 10000.0, 1e-9, "once elapsedMs exact")
+	AssertNear(t, onceTw.Value(), 1000.0, 1e-9, "once final value exact")
+	t.Assert(onceTw.IsDone(), "once done after 10000 steps")
+	AssertNear(t, loopTw.ElapsedMs(), 10000.0, 1e-9, "loop elapsedMs exact")
+	AssertNear(t, loopTw.Value(), 0.0, 1e-9, "loop wraps cleanly to 0")
+	AssertNear(t, ppTw.ElapsedMs(), 10000.0, 1e-9, "pingpong elapsedMs exact")
+	AssertNear(t, ppTw.Value(), -50.0, 1e-9, "pingpong returns cleanly to start")
+	AssertNear(t, tl.TimeMs(), 10000.0, 1e-9, "timeline timeMs exact")
+	t.Equal(totalFired, 100)
+	t.Assert(tl.IsDone(), "timeline done after 10000 steps")
+}
+
+@Test
+fun TestTimelineLargeUnsortedAndLateEvent(t: ^testing.Test) {
+	var tl = Timeline.New()
+	// Insert 120 events in reverse order with duplicate timestamps at every even bucket.
+	var i: I64 = 119
+	for i >= 0 {
+		let bucket = i / 2 * 10
+		let label = bucket.ToString() + "_" + (i % 2).ToString()
+		_ = t.AssertOk(tl.AddEvent(bucket as F64, label))
+		i -= 1
+	}
+	t.Equal(tl.EventCount(), 120)
+
+	// Single large step emits all 120 events in ascending bucket order, preserving insertion order on ties.
+	let fired = tl.Update(1000.0)
+	t.Equal(fired.Len(), 120)
+	var idx: I64 = 0
+	for idx < 60 {
+		let bucket = idx * 10
+		// Inserted descending: "<bucket>_1" was pushed before "<bucket>_0".
+		t.Equal(fired[idx * 2], bucket.ToString() + "_1")
+		t.Equal(fired[idx * 2 + 1], bucket.ToString() + "_0")
+		idx += 1
+	}
+	t.Assert(tl.IsDone(), "all 120 events fired")
+
+	// Late-added event with timestamp <= current timeMs fires once on the next Update.
+	_ = t.AssertOk(tl.AddEvent(25.0, "late"))
+	t.Assert(!tl.IsDone(), "late event pending")
+	let lateFired = tl.Update(10.0)
+	t.Equal(lateFired.Len(), 1)
+	t.Equal(lateFired[0], "late")
+	t.Assert(tl.IsDone(), "late event fired")
+	t.Equal(tl.Update(10.0).Len(), 0)
+}

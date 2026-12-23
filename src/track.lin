@@ -1,0 +1,99 @@
+//! Keyframe interpolation track with strictly ascending timestamps and O(log N) lookup.
+
+import core.math
+
+/// A single timestamped control point on a `Track`.
+///
+/// The `easing` field controls interpolation from this keyframe to the next.
+pub struct Keyframe {
+	pub timeMs: F64
+	pub value: F64
+	pub easing: Easing = .Linear
+}
+
+/// Immutable, validated sequence of keyframes sampled via binary search.
+pub struct Track {
+	keys: List[Keyframe]
+}
+
+def Track {
+	/// Builds a `Track` from strictly ascending keyframes.
+	///
+	/// Rejects empty lists, non-finite times/values, and unsorted or duplicate timestamps.
+	pub fun New(keys: List[Keyframe]) -> Track ! AnimError {
+		let n = keys.Len()
+		if n == 0 {
+			return .Err(AnimError.New(.BadKeys, "track requires at least one keyframe"))
+		}
+		let copied = List[Keyframe].WithCapacity(n)
+		var prevTime: F64 = 0.0
+		var i: I64 = 0
+		for i < n {
+			let k = keys[i]
+			if !math.IsFinite(k.timeMs) || !math.IsFinite(k.value) {
+				return .Err(AnimError.New(.BadKeys, "keyframe timeMs and value must be finite"))
+			}
+			if i > 0 && k.timeMs <= prevTime {
+				return .Err(AnimError.New(.BadKeys, "keyframes must have strictly ascending timeMs"))
+			}
+			copied.Push(k)
+			prevTime = k.timeMs
+			i += 1
+		}
+		.Ok(Track{ keys: copied })
+	}
+
+	/// Returns the number of keyframes in this track.
+	pub fun Len(self) -> I64 {
+		self.keys.Len()
+	}
+
+	/// Returns the timestamp of the first keyframe in milliseconds.
+	pub fun StartTimeMs(self) -> F64 {
+		self.keys[0].timeMs
+	}
+
+	/// Returns the timestamp of the last keyframe in milliseconds.
+	pub fun EndTimeMs(self) -> F64 {
+		self.keys[self.keys.Len() - 1].timeMs
+	}
+
+	/// Returns the total span between the first and last keyframes in milliseconds.
+	pub fun DurationMs(self) -> F64 {
+		self.EndTimeMs() - self.StartTimeMs()
+	}
+
+	/// Returns the keyframe at `index`, or `.None` if out of bounds.
+	pub fun KeyAt(self, index: I64) -> ?Keyframe {
+		if index < 0 || index >= self.keys.Len() { return .None }
+		.Some(self.keys[index])
+	}
+
+	/// Evaluates the track at `timeMs`, clamping outside the first/last keyframe range.
+	///
+	/// `NaN` maps safely to the first keyframe's value.
+	pub fun Sample(self, timeMs: F64) -> F64 {
+		let n = self.keys.Len()
+		if n == 1 || math.IsNaN(timeMs) || timeMs <= self.keys[0].timeMs {
+			return self.keys[0].value
+		}
+		if timeMs >= self.keys[n - 1].timeMs { return self.keys[n - 1].value }
+		// Binary search for largest index lo such that keys[lo].timeMs <= timeMs.
+		var lo: I64 = 0
+		var hi: I64 = n - 1
+		for lo + 1 < hi {
+			let mid = lo + (hi - lo) / 2
+			if self.keys[mid].timeMs <= timeMs {
+				lo = mid
+			} else {
+				hi = mid
+			}
+		}
+		let k0 = self.keys[lo]
+		let k1 = self.keys[hi]
+		let span = k1.timeMs - k0.timeMs
+		let localT = (timeMs - k0.timeMs) / span
+		let eased = ApplyEasing(k0.easing, localT)
+		math.Lerp(k0.value, k1.value, eased)
+	}
+}

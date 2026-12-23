@@ -1,0 +1,35 @@
+//! Structured error types for the `anim` package.
+
+/// Error classification returned by `anim` constructors and mutators.
+pub enum AnimErrorKind {
+	BadKeys
+	InvalidConfig
+}
+
+/// Structured error returned when configuring tweens, tracks, or timelines.
+pub struct AnimError {
+	pub kind: AnimErrorKind
+	pub message: String
+}
+
+def AnimErrorKind {
+	/// Returns a stable lowercase label for this error kind.
+	pub fun ToString(self) -> String {
+		match self {
+			.BadKeys => "bad keys"
+			.InvalidConfig => "invalid config"
+		}
+	}
+}
+
+def AnimError {
+	/// Constructs a new `AnimError` with the given kind and diagnostic message.
+	pub fun New(kind: AnimErrorKind, message: String) -> AnimError {
+		AnimError{ kind: kind; message: message }
+	}
+
+	/// Formats this error as `<kind>: <message>`.
+	pub fun ToString(self) -> String {
+		self.kind.ToString() + ": " + self.message
+	}
+}
