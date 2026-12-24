@@ -1,0 +1,62 @@
+# Lin Programming Language — LLM Reference (lin 0.21.0)
+
+> Auto-generated directly from the compiler's embedded prelude SSOT and source ASTs (`lin doc --format llms`).
+
+## Syntax & Anti-Hallucination Quick Reference
+- **Declarations**: `fun Name(a: I64, b: String) -> I64 { ... }`, `let x = 1` (immutable), `var y = 2` (mutable), `const N = 10`. Visibility: `pub`, `internal`, or private by default. No `fn`, `mut`, `:=`, or mandatory semicolons.
+- **Methods & Traits**: `def Point { pub fun Len(self) -> F64 { ... }; pub fun Move(var self, dx: F64) { ... } }` and `def Point: ToString { ... }` (use `def`, NOT `impl`).
+- **Types & Generics**: `I8/I16/I32/I64/I128/ISize`, `U8/U16/U32/U64/U128/USize`, `F16/F32/F64`, `Bool`, `Char`, `String`, `Unit` (`F16`/`I128`/`U128` are non-FFI-safe across `@Extern`/`@Export`). Generics use brackets: `List[T]`, `Map[K, V]`, `Set[T]`, `?T` (`Option[T]`), `T ! E` (`Result[T, E]`), `^T` (heap ref), `*T` (unsafe raw ptr).
+- **Literals & Strings**: list `[1, 2]`, map `["k": 1]`, empty map `[:]`, struct `Point{ x: 1; y: 2 }` (separate inline fields with `;` or newlines, NOT `,`), byte literal `b'a'`, string interpolation `"hi ${name}"`, multiline indent-stripped `"""..."""` (content begins on next line), and raw strings `#"no "escape""#` / `#"""..."""#`.
+- **Control Flow**: `if cond { ... } else { ... }`, `if let .Some(v) = opt { ... }`, `for x in xs { ... }`, `for cond { ... }` (NO `while` keyword), `match v { .Ok(x) => x; .Err(e) => ... }`, `defer { ... }`.
+- **Error Handling**: `Result[T, E]` is written `T ! E` with `.Ok(v)` / `.Err(e)`. Propagate errors with prefix `try expr` (NOT postfix `?`). Coalesce `?T` with `opt ?? fallback`.
+- **Concurrency**: `let tk = spawn { ... }; tk.Join()`, `Channel[T].New(cap)` (`ch <- v`, `<-ch`), `Mutex[T].New(init)` (`.With[R]((st) => ...)` / `.Get()` / `.Set(v)`).
+- **Attributes & Testing**: `@Test fun TestFoo(t: ^testing.Test)`, `@Bench fun BenchFoo(b: ^testing.Bench)`, `@Derive(.Ord, .ToString)`, `@When(BuildTarget.OS == .Windows)`, `@file:When(...)`, `@Embed("file")`, `@Extern("sym", abi: "c")`.
+- **Machine-Readable CLI**: `lin check --format json`, `lin build --format json`, `lin test --format json`, `lin inspect --format json`, `lin targets --format json`, `lin doc --format llms`, `lin mcp`.
+
+## Module `src`
+Pure, deterministic, `@NoGC` Robert Penner easing functions (`F64`).
+- `pub enum Easing { Linear QuadIn QuadOut QuadInOut CubicIn CubicOut CubicInOut SineIn SineOut SineInOut BackIn BackOut BackInOut }` — Supported Robert Penner easing curves.
+- `pub const ALL_EASINGS: Slice[Easing]` — Static `.rodata` list of all 13 easing curves in canonical declaration order.
+- `pub fun ApplyEasing(e: Easing, t: F64) -> F64` — Evaluates easing curve `e` at normalized progress `t`, clamping `t` to `[0.0, 1.0]`.
+- `pub enum AnimErrorKind { BadKeys InvalidConfig }` — Error classification returned by `anim` constructors and mutators.
+- `pub struct AnimError { pub kind: AnimErrorKind pub message: String }` — Structured error returned when configuring tweens, tracks, or timelines.
+- `pub fun AnimErrorKind.ToString(self) -> String` — Returns a stable lowercase label for this error kind.
+- `pub fun AnimError.New(kind: AnimErrorKind, message: String) -> AnimError` — Constructs a new `AnimError` with the given kind and diagnostic message.
+- `pub fun AnimError.ToString(self) -> String` — Formats this error as `<kind>: <message>`.
+- `pub struct TimelineEvent { pub timeMs: F64 pub name: String /* private fields */ }` — A scheduled named event on a `Timeline`.
+- `pub struct TimelineEntry { pub name: String pub startMs: F64 pub tween: Tween }` — A named `Tween` scheduled at an offset within a `Timeline`.
+- `pub struct Timeline { /* private fields */ }` — A scheduled named event on a `Timeline`.
+- `pub fun Timeline.New() -> Timeline` — Creates an empty timeline starting at `0.0` ms.
+- `pub fun Timeline.AddTween(var self, name: String, startMs: F64, tween: Tween) -> Result[Unit,AnimError]` — Adds a named tween starting at `startMs` milliseconds.
+- `pub fun Timeline.AddEvent(var self, timeMs: F64, name: String) -> Result[Unit,AnimError]` — Schedules a one-shot named event at `timeMs` milliseconds.
+- `pub fun Timeline.Update(var self, dtMs: F64) -> List[String]` — Advances the timeline by `dtMs` milliseconds and returns newly fired event names
+- `pub fun Timeline.Reset(var self)` — Resets timeline time to `0.0` ms, resets all tweens, and arms all events again.
+- `pub fun Timeline.TimeMs(self) -> F64` — Returns the current elapsed timeline time in milliseconds.
+- `pub fun Timeline.IsDone(self) -> Bool` — Returns `true` when every scheduled tween is done and every event has fired.
+- `pub fun Timeline.TweenCount(self) -> I64` — Returns the number of scheduled tweens.
+- `pub fun Timeline.EventCount(self) -> I64` — Returns the number of scheduled events.
+- `pub fun Timeline.ValueOf(self, name: String) -> Option[F64]` — Returns the current value of the first tween matching `name`, or `.None`.
+- `pub fun Timeline.ValueAt(self, index: I64) -> Option[F64]` — Returns the current value of the tween at `index`, or `.None` if out of bounds.
+- `pub struct Keyframe { pub timeMs: F64 pub value: F64 pub easing: Easing }` — A single timestamped control point on a `Track`.
+- `pub struct Track { /* private fields */ }` — Immutable, validated sequence of keyframes sampled via binary search.
+- `pub fun Track.New(keys: List[Keyframe]) -> Result[Track,AnimError]` — Builds a `Track` from strictly ascending keyframes.
+- `pub fun Track.Len(self) -> I64` — Returns the number of keyframes in this track.
+- `pub fun Track.StartTimeMs(self) -> F64` — Returns the timestamp of the first keyframe in milliseconds.
+- `pub fun Track.EndTimeMs(self) -> F64` — Returns the timestamp of the last keyframe in milliseconds.
+- `pub fun Track.DurationMs(self) -> F64` — Returns the total span between the first and last keyframes in milliseconds.
+- `pub fun Track.KeyAt(self, index: I64) -> Option[Keyframe]` — Returns the keyframe at `index`, or `.None` if out of bounds.
+- `pub fun Track.Sample(self, timeMs: F64) -> F64` — Evaluates the track at `timeMs`, clamping outside the first/last keyframe range.
+- `pub enum TweenMode { Once Loop PingPong }` — Playback behavior for a `Tween` once its active duration completes.
+- `pub struct TweenConfig { pub from: F64 pub to: F64 pub durationMs: F64 pub delayMs: F64 pub easing: Easing pub mode: TweenMode }` — Optional configuration bundle for constructing a `Tween`.
+- `pub struct Tween { pub from: F64 pub to: F64 pub durationMs: F64 pub delayMs: F64 pub easing: Easing pub mode: TweenMode /* private fields */ }` — Optional configuration bundle for constructing a `Tween`.
+- `pub fun Tween.New(from: F64, to: F64, durationMs: F64, easing: Easing, mode: TweenMode) -> Result[Tween,AnimError]` — Creates a validated `Tween` with zero start delay.
+- `pub fun Tween.FromConfig(cfg: TweenConfig) -> Result[Tween,AnimError]` — Creates a validated `Tween` from a `TweenConfig`.
+- `pub fun Tween.SampleAt(self, timeMs: F64) -> F64` — Evaluates the tween deterministically at `timeMs` without mutating state.
+- `pub fun Tween.Update(var self, dtMs: F64) -> F64` — Advances the tween by `dtMs` milliseconds and returns its updated value.
+- `pub fun Tween.Seek(var self, timeMs: F64) -> F64` — Moves the tween directly to `timeMs` (clamped to `>= 0.0`) and updates its value.
+- `pub fun Tween.Reset(var self)` — Resets elapsed time, progress, completion flag, and value to the initial state.
+- `pub fun Tween.Value(self) -> F64` — Returns the most recently evaluated value.
+- `pub fun Tween.Progress(self) -> F64` — Returns the normalized progress in `[0.0, 1.0]` after mode folding and before easing.
+- `pub fun Tween.ElapsedMs(self) -> F64` — Returns total elapsed time in milliseconds, including any initial delay.
+- `pub fun Tween.IsDone(self) -> Bool` — Returns `true` when a `Once` tween has reached or passed `delayMs + durationMs`.
+
