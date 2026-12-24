@@ -1,0 +1,116 @@
+//! Example: Animate a 2D sprite entrance using Robert Penner easing curves,
+//! a keyframe jump track, a ping-pong bob tween, and an event timeline.
+//!
+//! Run from the package root:
+//!   lin run examples/sprite_tween.lin
+
+import anim
+
+pub fun Main() -> I64 {
+	// Construct a delayed slide-in tween for sprite X.
+	let slideX = match anim.Tween.FromConfig(anim.TweenConfig{
+		from: -32.0
+		to: 64.0
+		durationMs: 250.0
+		delayMs: 50.0
+		easing: .CubicOut
+		mode: .Once
+	}) {
+		.Ok(tw) => tw
+		.Err(e) => {
+			Println("Tween.FromConfig failed: " + e.ToString())
+			return 1
+		}
+	}
+
+	// Construct a pop-in scale tween.
+	let popScale = match anim.Tween.New(0.5, 1.0, 200.0, .BackOut, .Once) {
+		.Ok(tw) => tw
+		.Err(e) => {
+			Println("Tween.New failed: " + e.ToString())
+			return 1
+		}
+	}
+
+	// Construct a looping idle bob tween.
+	var bob = match anim.Tween.New(-2.0, 2.0, 200.0, .SineInOut, .PingPong) {
+		.Ok(tw) => tw
+		.Err(e) => {
+			Println("Tween.New bob failed: " + e.ToString())
+			return 1
+		}
+	}
+
+	// Build a deterministic keyframe track for a jump arc (in pixels).
+	let jumpTrack = match anim.Track.New([anim.Keyframe{ timeMs: 0.0; value: 0.0; easing: .QuadOut }, anim.Keyframe{ timeMs: 150.0; value: 40.0; easing: .QuadIn }, anim.Keyframe{ timeMs: 300.0; value: 0.0; easing: .Linear }]) {
+		.Ok(tr) => tr
+		.Err(e) => {
+			Println("Track.New failed: " + e.ToString())
+			return 1
+		}
+	}
+
+	// Assemble a timeline combining tweens and one-shot gameplay events.
+	var tl = anim.Timeline.New()
+	match tl.AddTween("x", 0.0, slideX) {
+		.Ok(_) => {}
+		.Err(e) => {
+			Println("AddTween x failed: " + e.ToString())
+			return 1
+		}
+	}
+	match tl.AddTween("scale", 50.0, popScale) {
+		.Ok(_) => {}
+		.Err(e) => {
+			Println("AddTween scale failed: " + e.ToString())
+			return 1
+		}
+	}
+	match tl.AddEvent(50.0, "spawn") {
+		.Ok(_) => {}
+		.Err(e) => {
+			Println("AddEvent spawn failed: " + e.ToString())
+			return 1
+		}
+	}
+	match tl.AddEvent(150.0, "apex") {
+		.Ok(_) => {}
+		.Err(e) => {
+			Println("AddEvent apex failed: " + e.ToString())
+			return 1
+		}
+	}
+	match tl.AddEvent(300.0, "land") {
+		.Ok(_) => {}
+		.Err(e) => {
+			Println("AddEvent land failed: " + e.ToString())
+			return 1
+		}
+	}
+
+	Println("easings=${anim.ALL_EASINGS.Len()}, trackSpan=${jumpTrack.DurationMs()}ms")
+
+	var step: I64 = 0
+	for step < 6 {
+		let fired = tl.Update(50.0)
+		let tMs = tl.TimeMs()
+		let x = tl.ValueOf("x") ?? 0.0
+		let s = tl.ValueOf("scale") ?? 0.0
+		let y = jumpTrack.Sample(tMs)
+		let idle = bob.Update(50.0)
+		var evText = "-"
+		if fired.Len() > 0 {
+			evText = fired[0]
+			var ei: I64 = 1
+			for ei < fired.Len() {
+				evText = evText + "," + fired[ei]
+				ei += 1
+			}
+		}
+		Println("t=${tMs}ms x=${x} y=${y} scale=${s} bob=${idle} events=${evText}")
+		step += 1
+	}
+
+	Println("done=${tl.IsDone()} quadOutMid=${anim.ApplyEasing(.QuadOut, 0.5)}")
+	0
+}
