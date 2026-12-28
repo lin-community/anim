@@ -42,7 +42,11 @@ pub fun Main() -> I64 {
 	}
 
 	// Build a deterministic keyframe track for a jump arc (in pixels).
-	let jumpTrack = match anim.Track.New([anim.Keyframe{ timeMs: 0.0; value: 0.0; easing: .QuadOut }, anim.Keyframe{ timeMs: 150.0; value: 40.0; easing: .QuadIn }, anim.Keyframe{ timeMs: 300.0; value: 0.0; easing: .Linear }]) {
+	let jumpTrack = match anim.Track.New([
+		anim.Keyframe{ timeMs: 0.0; value: 0.0; easing: .QuadOut },
+		anim.Keyframe{ timeMs: 150.0; value: 40.0; easing: .QuadIn },
+		anim.Keyframe{ timeMs: 300.0; value: 0.0; easing: .Linear },
+	]) {
 		.Ok(tr) => tr
 		.Err(e) => {
 			Println("Track.New failed: " + e.ToString())

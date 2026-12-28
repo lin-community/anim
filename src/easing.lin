@@ -31,12 +31,19 @@ pub enum Easing {
 }
 
 /// Static `.rodata` list of all 13 easing curves in canonical declaration order.
-pub const ALL_EASINGS: Slice[Easing] = [.Linear, .QuadIn, .QuadOut, .QuadInOut, .CubicIn, .CubicOut, .CubicInOut, .SineIn, .SineOut, .SineInOut, .BackIn, .BackOut, .BackInOut]
+pub const ALL_EASINGS: Slice[Easing] = [
+	.Linear, .QuadIn, .QuadOut, .QuadInOut, .CubicIn, .CubicOut, .CubicInOut, .SineIn, .SineOut,
+	.SineInOut, .BackIn, .BackOut, .BackInOut,
+]
 
 /// Evaluates easing curve `e` at normalized progress `t`, clamping `t` to `[0.0, 1.0]`.
 pub fun ApplyEasing(e: Easing, t: F64) -> F64 {
-	if math.IsNaN(t) || t <= 0.0 { return 0.0 }
-	if t >= 1.0 { return 1.0 }
+	if math.IsNaN(t) || t <= 0.0 {
+		return 0.0
+	}
+	if t >= 1.0 {
+		return 1.0
+	}
 	match e {
 		.Linear => t
 		.QuadIn => t * t

@@ -34,7 +34,9 @@ pub struct Tween {
 }
 
 fun EvalNormalizedProgress(activeMs: F64, durationMs: F64, mode: TweenMode) -> F64 {
-	if activeMs <= 0.0 { return 0.0 }
+	if activeMs <= 0.0 {
+		return 0.0
+	}
 	match mode {
 		.Once => {
 			if activeMs >= durationMs {
@@ -99,7 +101,9 @@ def Tween {
 
 	/// Evaluates the tween deterministically at `timeMs` without mutating state.
 	pub fun SampleAt(self, timeMs: F64) -> F64 {
-		if math.IsNaN(timeMs) || timeMs <= self.delayMs { return self.from }
+		if math.IsNaN(timeMs) || timeMs <= self.delayMs {
+			return self.from
+		}
 		if !math.IsFinite(timeMs) {
 			return match self.mode {
 				.Once => self.to
@@ -118,13 +122,17 @@ def Tween {
 	/// Non-finite or negative `dtMs` values are safely ignored so elapsed time
 	/// never moves backward or becomes `NaN`/`Inf`.
 	pub fun Update(var self, dtMs: F64) -> F64 {
-		if !math.IsFinite(dtMs) || dtMs <= 0.0 { return self.value }
+		if !math.IsFinite(dtMs) || dtMs <= 0.0 {
+			return self.value
+		}
 		self.Seek(self.elapsedMs + dtMs)
 	}
 
 	/// Moves the tween directly to `timeMs` (clamped to `>= 0.0`) and updates its value.
 	pub fun Seek(var self, timeMs: F64) -> F64 {
-		if math.IsNaN(timeMs) { return self.value }
+		if math.IsNaN(timeMs) {
+			return self.value
+		}
 		var clamped = timeMs
 		if clamped < 0.0 {
 			clamped = 0.0

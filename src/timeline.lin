@@ -28,8 +28,10 @@ pub struct Timeline {
 /// Stable O(N log N) bottom-up merge sort by ascending `timeMs`.
 fun SortEventsStable(var events: List[TimelineEvent]) {
 	let n = events.Len()
-	if n <= 1 { return }
-	var scratch = List[TimelineEvent].WithCapacity(n)
+	if n <= 1 {
+		return
+	}
+	let scratch = List[TimelineEvent].WithCapacity(n)
 	var k: I64 = 0
 	for k < n {
 		scratch.Push(events[k])
@@ -133,14 +135,18 @@ def Timeline {
 	/// Non-finite or negative `dtMs` values are safely ignored.
 	pub fun Update(var self, dtMs: F64) -> List[String] {
 		let fired: List[String] = []
-		if !math.IsFinite(dtMs) || dtMs < 0.0 { return fired }
+		if !math.IsFinite(dtMs) || dtMs < 0.0 {
+			return fired
+		}
 		if !self.eventsSorted {
 			SortEventsStable(var self.events)
 			self.eventsSorted = true
 			self.nextEventIdx = 0
 		}
 		let newTime = self.timeMs + dtMs
-		if !math.IsFinite(newTime) { return fired }
+		if !math.IsFinite(newTime) {
+			return fired
+		}
 		self.timeMs = newTime
 
 		let entryCount = self.entries.Len()
@@ -161,7 +167,9 @@ def Timeline {
 		var idx = self.nextEventIdx
 		for idx < eventCount {
 			var ev = self.events[idx]
-			if ev.timeMs > self.timeMs { break }
+			if ev.timeMs > self.timeMs {
+				break
+			}
 			if !ev.fired {
 				ev.fired = true
 				self.events[idx] = ev
@@ -205,13 +213,17 @@ def Timeline {
 		let entryCount = self.entries.Len()
 		var i: I64 = 0
 		for i < entryCount {
-			if !self.entries[i].tween.IsDone() { return false }
+			if !self.entries[i].tween.IsDone() {
+				return false
+			}
 			i += 1
 		}
 		let eventCount = self.events.Len()
 		var j: I64 = 0
 		for j < eventCount {
-			if !self.events[j].fired { return false }
+			if !self.events[j].fired {
+				return false
+			}
 			j += 1
 		}
 		true
@@ -232,7 +244,9 @@ def Timeline {
 		let n = self.entries.Len()
 		var i: I64 = 0
 		for i < n {
-			if self.entries[i].name == name { return .Some(self.entries[i].tween.Value()) }
+			if self.entries[i].name == name {
+				return .Some(self.entries[i].tween.Value())
+			}
 			i += 1
 		}
 		.None
@@ -240,7 +254,9 @@ def Timeline {
 
 	/// Returns the current value of the tween at `index`, or `.None` if out of bounds.
 	pub fun ValueAt(self, index: I64) -> ?F64 {
-		if index < 0 || index >= self.entries.Len() { return .None }
+		if index < 0 || index >= self.entries.Len() {
+			return .None
+		}
 		.Some(self.entries[index].tween.Value())
 	}
 }

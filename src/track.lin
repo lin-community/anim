@@ -65,7 +65,9 @@ def Track {
 
 	/// Returns the keyframe at `index`, or `.None` if out of bounds.
 	pub fun KeyAt(self, index: I64) -> ?Keyframe {
-		if index < 0 || index >= self.keys.Len() { return .None }
+		if index < 0 || index >= self.keys.Len() {
+			return .None
+		}
 		.Some(self.keys[index])
 	}
 
@@ -77,7 +79,9 @@ def Track {
 		if n == 1 || math.IsNaN(timeMs) || timeMs <= self.keys[0].timeMs {
 			return self.keys[0].value
 		}
-		if timeMs >= self.keys[n - 1].timeMs { return self.keys[n - 1].value }
+		if timeMs >= self.keys[n - 1].timeMs {
+			return self.keys[n - 1].value
+		}
 		// Binary search for largest index lo such that keys[lo].timeMs <= timeMs.
 		var lo: I64 = 0
 		var hi: I64 = n - 1
