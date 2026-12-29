@@ -94,7 +94,6 @@ fun TestConcurrentRace4Workers(t: ^testing.Test) {
 			if firedTotal != 2 || !tl.IsDone() {
 				ok = false
 			}
-			// WORKAROUND(lin): see LIN_ISSUES.md #ISSUE-057 (tail expression only in spawn)
 			ok
 		})
 
@@ -491,4 +490,58 @@ fun TestTimelineLargeUnsortedAndLateEvent(t: ^testing.Test) {
 	t.Equal(lateFired[0], "late")
 	t.Assert(tl.IsDone(), "late event fired")
 	t.Equal(tl.Update(10.0).Len(), 0)
+}
+
+@Test
+fun TestTimelineEdgeInvalidDtAndMidAddReset(t: ^testing.Test) {
+	var tl = Timeline.New()
+	let tw = t.AssertOk(Tween.New(0.0, 100.0, 200.0, .Linear, .Once))
+	_ = t.AssertOk(tl.AddTween("alpha", 50.0, tw))
+	_ = t.AssertOk(tl.AddEvent(0.0, "start"))
+	_ = t.AssertOk(tl.AddEvent(100.0, "mid"))
+
+	let nan = 0.0 / 0.0
+	let posInf = 1.0 / 0.0
+
+	// Invalid inputs must be rejected cleanly.
+	_ = t.AssertErr(tl.AddTween("bad", -1.0, tw))
+	_ = t.AssertErr(tl.AddTween("bad_nan", nan, tw))
+	_ = t.AssertErr(tl.AddEvent(-5.0, "neg"))
+	_ = t.AssertErr(tl.AddEvent(posInf, "inf"))
+
+	// Negative / NaN / Inf dtMs must be safely ignored without mutating state.
+	t.Equal(tl.Update(-10.0).Len(), 0)
+	t.Equal(tl.Update(nan).Len(), 0)
+	t.Equal(tl.Update(posInf).Len(), 0)
+	AssertNear(t, tl.TimeMs(), 0.0, 1e-9, "timeMs unchanged after invalid dt")
+
+	// Zero dt fires t=0 event once.
+	let f0 = tl.Update(0.0)
+	t.Equal(f0.Len(), 1)
+	t.Equal(f0[0], "start")
+	t.Equal(tl.Update(0.0).Len(), 0)
+
+	// Advance past startMs + half duration, add a second tween mid-timeline, verify immediate sync.
+	let f1 = tl.Update(150.0)
+	t.Equal(f1.Len(), 1)
+	t.Equal(f1[0], "mid")
+	match tl.ValueOf("alpha") {
+		.Some(v) => AssertNear(t, v, 50.0, 1e-6, "alpha half done at t=150")
+		.None => t.Fail("missing alpha tween")
+	}
+	let tw2 = t.AssertOk(Tween.New(10.0, 20.0, 100.0, .Linear, .Once))
+	_ = t.AssertOk(tl.AddTween("late_tw", 100.0, tw2))
+	match tl.ValueOf("late_tw") {
+		.Some(v) => AssertNear(t, v, 15.0, 1e-6, "late_tw synced to current timeMs")
+		.None => t.Fail("missing late_tw tween")
+	}
+
+	// Reset re-arms events and resets tweens.
+	tl.Reset()
+	AssertNear(t, tl.TimeMs(), 0.0, 1e-9, "reset timeMs")
+	t.Assert(!tl.IsDone(), "timeline not done after reset")
+	let fReset = tl.Update(100.0)
+	t.Equal(fReset.Len(), 2)
+	t.Equal(fReset[0], "start")
+	t.Equal(fReset[1], "mid")
 }
