@@ -1,5 +1,7 @@
 # anim
 
+[English](README.md) | 简体中文
+
 零依赖、纯 [Lin](https://github.com/linlang-dev/lin)、确定性的动画基础库，提供 `@NoGC` Robert Penner 缓动函数、标量补间 `Tween`、关键帧轨道 `Track` 以及多补间事件时间线 `Timeline`。
 
 - **纯 Lin 且跨平台可移植**：零第三方依赖、零 `unsafe`、不导入 `std.net` / `std.fs` / `std.time`，可直编 Native、`wasm32` 与 `js`。
@@ -8,11 +10,11 @@
 
 ## 安装
 
-在 `lin.toml` 中添加依赖（要求 Lin `>= 0.20.0`）：
+在 `lin.toml` 中添加依赖（要求 Lin `>= 0.22.0`）：
 
 ```toml
 [dependencies]
-"lin-community/anim" = ">=0.1.0"
+"lin-community/anim" = ">=0.1.3"
 ```
 
 ## 快速开始

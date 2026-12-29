@@ -1,5 +1,7 @@
 # anim
 
+English | [简体中文](README.zh-CN.md)
+
 Zero-dependency, pure-[Lin](https://github.com/linlang-dev/lin), deterministic animation library with `@NoGC` Robert Penner easing curves, scalar tweens, keyframe tracks, and multi-tween event timelines.
 
 - **Pure Lin & portable**: zero dependencies, zero `unsafe`, zero `std.net` / `std.fs` / `std.time` imports — builds cleanly for native, `wasm32`, and `js`.
@@ -8,11 +10,11 @@ Zero-dependency, pure-[Lin](https://github.com/linlang-dev/lin), deterministic a
 
 ## Installation
 
-Add `anim` to `lin.toml` (requires Lin `>= 0.20.0`):
+Add `anim` to `lin.toml` (requires Lin `>= 0.22.0`):
 
 ```toml
 [dependencies]
-"lin-community/anim" = ">=0.1.0"
+"lin-community/anim" = ">=0.1.3"
 ```
 
 ## Quick Start
