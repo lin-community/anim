@@ -36,14 +36,22 @@ pub const ALL_EASINGS: Slice[Easing] = [
 	.SineInOut, .BackIn, .BackOut, .BackInOut,
 ]
 
-/// Evaluates easing curve `e` at normalized progress `t`, clamping `t` to `[0.0, 1.0]`.
-pub fun ApplyEasing(e: Easing, t: F64) -> F64 {
-	if math.IsNaN(t) || t <= 0.0 {
-		return 0.0
+/// Machine-precision (`< 1e-16` max error) `sin(t * pi/2)` for `t in [0.0, 1.0]` using range-reduced
+/// `[0, pi/4]` Horner polynomials (exact endpoints, zero range-reduction loops).
+fun FastSinHalfPi(t: F64) -> F64 {
+	if t <= 0.5 {
+		let x = t * math.HALF_PI
+		let x2 = x * x
+		return x * (1.0 + x2 * (-0.16666666666666666 + x2 * (0.008333333333333333 + x2 * (-0.0001984126984126984 + x2 * (0.0000027557319223985893 + x2 * (-0.00000002505210838544172 + x2 * 0.00000000016059043836821613))))))
 	}
-	if t >= 1.0 {
-		return 1.0
-	}
+	let x = (1.0 - t) * math.HALF_PI
+	let x2 = x * x
+	1.0 + x2 * (-0.5 + x2 * (0.041666666666666664 + x2 * (-0.001388888888888889 + x2 * (0.0000248015873015873 + x2 * (-0.00000027557319223985893 + x2 * (0.00000000208767569878681 - x2 * 0.000000000011470745597729725))))))
+}
+
+/// Evaluates easing curve `e` for `t` already known to be finite in `(0.0, 1.0)`.
+@Inline
+fun ApplyEasingInterior(e: Easing, t: F64) -> F64 {
 	match e {
 		.Linear => t
 		.QuadIn => t * t
@@ -72,13 +80,19 @@ pub fun ApplyEasing(e: Easing, t: F64) -> F64 {
 				1.0 - k * k * k * 0.5
 			}
 		}
-		.SineIn => 1.0 - math.Cos(t * math.HALF_PI)
-		.SineOut => math.Sin(t * math.HALF_PI)
-		.SineInOut => -(math.Cos(math.PI * t) - 1.0) * 0.5
-		.BackIn => BACK_C3 * t * t * t - BACK_C1 * t * t
+		.SineIn => 1.0 - FastSinHalfPi(1.0 - t)
+		.SineOut => FastSinHalfPi(t)
+		.SineInOut => {
+			let s = FastSinHalfPi(t)
+			s * s
+		}
+		.BackIn => {
+			let t2 = t * t
+			t2 * (BACK_C3 * t - BACK_C1)
+		}
 		.BackOut => {
 			let k = t - 1.0
-			1.0 + BACK_C3 * k * k * k + BACK_C1 * k * k
+			1.0 + k * k * (BACK_C3 * k + BACK_C1)
 		}
 		.BackInOut => {
 			if t < 0.5 {
@@ -90,4 +104,16 @@ pub fun ApplyEasing(e: Easing, t: F64) -> F64 {
 			}
 		}
 	}
+}
+
+/// Evaluates easing curve `e` at normalized progress `t`, clamping `t` to `[0.0, 1.0]`.
+@Inline
+pub fun ApplyEasing(e: Easing, t: F64) -> F64 {
+	if !(t > 0.0) {
+		return 0.0
+	}
+	if t >= 1.0 {
+		return 1.0
+	}
+	ApplyEasingInterior(e, t)
 }

@@ -1,6 +1,6 @@
 [package]
 name = "anim"
-version = "0.1.4"
+version = "0.1.5"
 lin = ">=0.22.0-rc.1"
 entry = "src"
 description = "Zero-dependency, pure-Lin, deterministic @NoGC Robert Penner easing functions, tweens, keyframe tracks, and event timelines."

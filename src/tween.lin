@@ -33,6 +33,26 @@ pub struct Tween {
 	done: Bool
 }
 
+@Inline
+@NoGC
+fun IsFiniteFast(v: F64) -> Bool {
+	v - v == 0.0
+}
+
+@Inline
+@NoGC
+fun Clamp01Fast(v: F64) -> F64 {
+	if v <= 0.0 {
+		return 0.0
+	}
+	if v >= 1.0 {
+		return 1.0
+	}
+	v
+}
+
+@Inline
+@NoGC
 fun EvalNormalizedProgress(activeMs: F64, durationMs: F64, mode: TweenMode) -> F64 {
 	if activeMs <= 0.0 {
 		return 0.0
@@ -42,20 +62,20 @@ fun EvalNormalizedProgress(activeMs: F64, durationMs: F64, mode: TweenMode) -> F
 			if activeMs >= durationMs {
 				1.0
 			} else {
-				math.Clamp(activeMs / durationMs, 0.0, 1.0)
+				Clamp01Fast(activeMs / durationMs)
 			}
 		}
 		.Loop => {
-			let wrapped = activeMs - math.Floor(activeMs / durationMs) * durationMs
-			math.Clamp(wrapped / durationMs, 0.0, 1.0)
+			let cycles = activeMs / durationMs
+			Clamp01Fast(cycles - math.Floor(cycles))
 		}
 		.PingPong => {
-			let period = 2.0 * durationMs
-			let pos = activeMs - math.Floor(activeMs / period) * period
-			if pos <= durationMs {
-				math.Clamp(pos / durationMs, 0.0, 1.0)
+			let cycles = activeMs / durationMs
+			let rem = cycles - math.Floor(cycles * 0.5) * 2.0
+			if rem <= 1.0 {
+				Clamp01Fast(rem)
 			} else {
-				math.Clamp((period - pos) / durationMs, 0.0, 1.0)
+				Clamp01Fast(2.0 - rem)
 			}
 		}
 	}
@@ -100,11 +120,13 @@ def Tween {
 	}
 
 	/// Evaluates the tween deterministically at `timeMs` without mutating state.
+	@Inline
+	@NoGC
 	pub fun SampleAt(self, timeMs: F64) -> F64 {
-		if math.IsNaN(timeMs) || timeMs <= self.delayMs {
+		if !(timeMs > self.delayMs) {
 			return self.from
 		}
-		if !math.IsFinite(timeMs) {
+		if !IsFiniteFast(timeMs) {
 			return match self.mode {
 				.Once => self.to
 				.Loop => self.from
@@ -114,30 +136,61 @@ def Tween {
 		let active = timeMs - self.delayMs
 		let u = EvalNormalizedProgress(active, self.durationMs, self.mode)
 		let eased = ApplyEasing(self.easing, u)
-		math.Lerp(self.from, self.to, eased)
+		self.from + (self.to - self.from) * eased
 	}
 
 	/// Advances the tween by `dtMs` milliseconds and returns its updated value.
 	///
 	/// Non-finite or negative `dtMs` values are safely ignored so elapsed time
 	/// never moves backward or becomes `NaN`/`Inf`.
+	@Inline
+	@NoGC
 	pub fun Update(var self, dtMs: F64) -> F64 {
-		if !math.IsFinite(dtMs) || dtMs <= 0.0 {
+		if !(dtMs > 0.0) || !IsFiniteFast(dtMs) {
 			return self.value
 		}
-		self.Seek(self.elapsedMs + dtMs)
+		let next = self.elapsedMs + dtMs
+		if !IsFiniteFast(next) {
+			return self.Seek(next)
+		}
+		self.elapsedMs = next
+		if next <= self.delayMs {
+			self.progress = 0.0
+			self.value = self.from
+			self.done = false
+			return self.value
+		}
+		let active = next - self.delayMs
+		let u = EvalNormalizedProgress(active, self.durationMs, self.mode)
+		self.progress = u
+		let eased = if u <= 0.0 {
+			0.0
+		} else if u >= 1.0 {
+			1.0
+		} else {
+			ApplyEasingInterior(self.easing, u)
+		}
+		self.value = self.from + (self.to - self.from) * eased
+		self.done = match self.mode {
+			.Once => active >= self.durationMs
+			.Loop => false
+			.PingPong => false
+		}
+		self.value
 	}
 
 	/// Moves the tween directly to `timeMs` (clamped to `>= 0.0`) and updates its value.
+	@Inline
+	@NoGC
 	pub fun Seek(var self, timeMs: F64) -> F64 {
-		if math.IsNaN(timeMs) {
+		if timeMs != timeMs {
 			return self.value
 		}
 		var clamped = timeMs
 		if clamped < 0.0 {
 			clamped = 0.0
 		}
-		if !math.IsFinite(clamped) {
+		if !IsFiniteFast(clamped) {
 			return match self.mode {
 				.Once => {
 					self.elapsedMs = self.delayMs + self.durationMs
@@ -158,9 +211,16 @@ def Tween {
 			return self.value
 		}
 		let active = clamped - self.delayMs
-		self.progress = EvalNormalizedProgress(active, self.durationMs, self.mode)
-		let eased = ApplyEasing(self.easing, self.progress)
-		self.value = math.Lerp(self.from, self.to, eased)
+		let u = EvalNormalizedProgress(active, self.durationMs, self.mode)
+		self.progress = u
+		let eased = if u <= 0.0 {
+			0.0
+		} else if u >= 1.0 {
+			1.0
+		} else {
+			ApplyEasingInterior(self.easing, u)
+		}
+		self.value = self.from + (self.to - self.from) * eased
 		self.done = match self.mode {
 			.Once => active >= self.durationMs
 			.Loop => false
@@ -170,6 +230,8 @@ def Tween {
 	}
 
 	/// Resets elapsed time, progress, completion flag, and value to the initial state.
+	@Inline
+	@NoGC
 	pub fun Reset(var self) {
 		self.elapsedMs = 0.0
 		self.progress = 0.0
@@ -178,21 +240,29 @@ def Tween {
 	}
 
 	/// Returns the most recently evaluated value.
+	@Inline
+	@NoGC
 	pub fun Value(self) -> F64 {
 		self.value
 	}
 
 	/// Returns the normalized progress in `[0.0, 1.0]` after mode folding and before easing.
+	@Inline
+	@NoGC
 	pub fun Progress(self) -> F64 {
 		self.progress
 	}
 
 	/// Returns total elapsed time in milliseconds, including any initial delay.
+	@Inline
+	@NoGC
 	pub fun ElapsedMs(self) -> F64 {
 		self.elapsedMs
 	}
 
 	/// Returns `true` when a `Once` tween has reached or passed `delayMs + durationMs`.
+	@Inline
+	@NoGC
 	pub fun IsDone(self) -> Bool {
 		self.done
 	}

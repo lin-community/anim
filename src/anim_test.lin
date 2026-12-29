@@ -33,6 +33,7 @@ fun NaiveTrackSample(keys: List[Keyframe], timeMs: F64) -> F64 {
 // --- Layer 3 (placed first per C19): 4-worker concurrent --race safety ---
 
 @Test
+@When(BuildTarget.HAS_THREADS)
 fun TestConcurrentRace4Workers(t: ^testing.Test) {
 	let sharedKeys: List[Keyframe] = [
 		Keyframe{ timeMs: 0.0; value: 0.0; easing: .Linear },
@@ -544,4 +545,19 @@ fun TestTimelineEdgeInvalidDtAndMidAddReset(t: ^testing.Test) {
 	t.Equal(fReset.Len(), 2)
 	t.Equal(fReset[0], "start")
 	t.Equal(fReset[1], "mid")
+}
+
+@Test
+fun TestSineEasingPolynomialPrecision(t: ^testing.Test) {
+	var i: I64 = 0
+	for i <= 200 {
+		let u = i as F64 / 200.0
+		let refIn = 1.0 - math.Cos(u * math.HALF_PI)
+		let refOut = math.Sin(u * math.HALF_PI)
+		let refInOut = -(math.Cos(math.PI * u) - 1.0) * 0.5
+		AssertNear(t, ApplyEasing(.SineIn, u), refIn, 1e-13, "SineIn precision")
+		AssertNear(t, ApplyEasing(.SineOut, u), refOut, 1e-13, "SineOut precision")
+		AssertNear(t, ApplyEasing(.SineInOut, u), refInOut, 1e-13, "SineInOut precision")
+		i += 1
+	}
 }

@@ -134,9 +134,8 @@ def Timeline {
 	///
 	/// Non-finite or negative `dtMs` values are safely ignored.
 	pub fun Update(var self, dtMs: F64) -> List[String] {
-		let fired: List[String] = []
-		if !math.IsFinite(dtMs) || dtMs < 0.0 {
-			return fired
+		if !(dtMs >= 0.0) || !IsFiniteFast(dtMs) {
+			return []
 		}
 		if !self.eventsSorted {
 			SortEventsStable(var self.events)
@@ -144,40 +143,59 @@ def Timeline {
 			self.nextEventIdx = 0
 		}
 		let newTime = self.timeMs + dtMs
-		if !math.IsFinite(newTime) {
-			return fired
+		if !IsFiniteFast(newTime) {
+			return []
 		}
 		self.timeMs = newTime
 
-		let entryCount = self.entries.Len()
+		let entries = self.entries
+		let entryCount = entries.Len()
 		var i: I64 = 0
 		for i < entryCount {
-			var entry = self.entries[i]
-			let localTime = self.timeMs - entry.startMs
-			if localTime <= 0.0 {
-				_ = entry.tween.Seek(0.0)
-			} else {
-				_ = entry.tween.Seek(localTime)
+			var entry = entries[i]
+			if !entry.tween.done {
+				let localTime = newTime - entry.startMs
+				if localTime > 0.0 {
+					_ = entry.tween.Seek(localTime)
+					entries[i] = entry
+				} else if entry.tween.elapsedMs != 0.0 {
+					_ = entry.tween.Seek(0.0)
+					entries[i] = entry
+				}
 			}
-			self.entries[i] = entry
 			i += 1
 		}
 
-		let eventCount = self.events.Len()
+		let events = self.events
+		let eventCount = events.Len()
 		var idx = self.nextEventIdx
-		for idx < eventCount {
-			var ev = self.events[idx]
-			if ev.timeMs > self.timeMs {
+		var fireCount: I64 = 0
+		var scan = idx
+		for scan < eventCount {
+			let ev = events[scan]
+			if ev.timeMs > newTime {
 				break
 			}
 			if !ev.fired {
+				fireCount += 1
+			}
+			scan += 1
+		}
+		if fireCount == 0 {
+			self.nextEventIdx = scan
+			return []
+		}
+		let fired = List[String].WithCapacity(fireCount)
+		for idx < scan {
+			var ev = events[idx]
+			if !ev.fired {
 				ev.fired = true
-				self.events[idx] = ev
+				events[idx] = ev
 				fired.Push(ev.name)
 			}
 			idx += 1
 		}
-		self.nextEventIdx = idx
+		self.nextEventIdx = scan
 		fired
 	}
 
@@ -204,6 +222,8 @@ def Timeline {
 	}
 
 	/// Returns the current elapsed timeline time in milliseconds.
+	@Inline
+	@NoGC
 	pub fun TimeMs(self) -> F64 {
 		self.timeMs
 	}
@@ -230,11 +250,15 @@ def Timeline {
 	}
 
 	/// Returns the number of scheduled tweens.
+	@Inline
+	@NoGC
 	pub fun TweenCount(self) -> I64 {
 		self.entries.Len()
 	}
 
 	/// Returns the number of scheduled events.
+	@Inline
+	@NoGC
 	pub fun EventCount(self) -> I64 {
 		self.events.Len()
 	}

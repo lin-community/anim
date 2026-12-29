@@ -14,7 +14,7 @@ Add `anim` to `lin.toml` (requires Lin `>= 0.22.0`):
 
 ```toml
 [dependencies]
-"lin-community/anim" = ">=0.1.3"
+"lin-community/anim" = ">=0.1.5"
 ```
 
 ## Quick Start
@@ -82,16 +82,16 @@ fun Example() {
 
 ## Performance Baselines
 
-Measured with `lin bench . --samples 5 --time 200ms` on `lin 0.20.2 | aarch64-macos` (note: high `+/-` jitter reflects concurrent local workloads):
+Measured with `lin bench --opt speed --samples 5 --time 300ms .` on `Lin 0.22.0-rc.1` (Apple Silicon `aarch64-macos`, `0.1.4 -> 0.1.5`, `0 unsafe`):
 
-| Benchmark | Median | Mean | +/- | B/op | allocs/op |
+| Benchmark | `0.1.4` Median | `0.1.5` Median | Speedup | B/op | allocs/op |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `BenchEasingAll13` (8 × 13 curves) | 19.8 us | 21.6 us | 27.7% | 0 B | 0 |
-| `BenchTweenStep10k` (10,000 `CubicInOut` PingPong steps) | 1.4 ms | 2.5 ms | 122.3% | 0 B | 0 |
-| `BenchTrackSample` (256 binary-search samples / 64 keys) | 59.7 us | 61.1 us | 13.7% | 0 B | 0 |
-| `BenchTimelineUpdate` (setup 8 tweens + 16 events + 100 updates) | 411.5 us | 385.8 us | 10.8% | 9.6 KB | 195 |
+| `BenchTrackSample` (256 binary-search samples / 64 keys) | `9.6 us` | `5.6 us` | **1.71×** | `0 B` | `0` |
+| `BenchEasingAll13` (8 × 13 curves) | `4.0 us` | `2.8 us` | **1.43×** | `0 B` | `0` |
+| `BenchTimelineUpdate` (setup 8 tweens + 16 events + 100 updates) | `49.8 us` | `38.6 us` | **1.29×** | `7.7 KB` | `170` |
+| `BenchTweenStep10k` (10,000 `CubicInOut` PingPong steps) | `508.3 us` | `407.2 us` | **1.25×** | `0 B` | `0` |
 
-`BenchTimelineUpdate` measures full construction (`Timeline.New`, 8 tween names, 16 event names) plus 100 calls to `Update(8.0)` returning `List[String]`, so all 195 allocations come from timeline setup and per-frame `List[String]` return headers.
+`BenchTimelineUpdate` measures full construction (`Timeline.New`, 8 tween names, 16 event names) plus 100 calls to `Update(8.0)` returning `List[String]`, so all allocations come from timeline setup and per-frame `List[String]` return headers.
 
 ## Known Limitations
 

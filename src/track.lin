@@ -14,6 +14,7 @@ pub struct Keyframe {
 /// Immutable, validated sequence of keyframes sampled via binary search.
 pub struct Track {
 	keys: List[Keyframe]
+	times: List[F64] = []
 }
 
 def Track {
@@ -26,6 +27,7 @@ def Track {
 			return .Err(AnimError.New(.BadKeys, "track requires at least one keyframe"))
 		}
 		let copied = List[Keyframe].WithCapacity(n)
+		let times = List[F64].WithCapacity(n)
 		var prevTime: F64 = 0.0
 		var i: I64 = 0
 		for i < n {
@@ -37,33 +39,44 @@ def Track {
 				return .Err(AnimError.New(.BadKeys, "keyframes must have strictly ascending timeMs"))
 			}
 			copied.Push(k)
+			times.Push(k.timeMs)
 			prevTime = k.timeMs
 			i += 1
 		}
-		.Ok(Track{ keys: copied })
+		.Ok(Track{ keys: copied; times: times })
 	}
 
 	/// Returns the number of keyframes in this track.
+	@Inline
+	@NoGC
 	pub fun Len(self) -> I64 {
 		self.keys.Len()
 	}
 
 	/// Returns the timestamp of the first keyframe in milliseconds.
+	@Inline
+	@NoGC
 	pub fun StartTimeMs(self) -> F64 {
 		self.keys[0].timeMs
 	}
 
 	/// Returns the timestamp of the last keyframe in milliseconds.
+	@Inline
+	@NoGC
 	pub fun EndTimeMs(self) -> F64 {
 		self.keys[self.keys.Len() - 1].timeMs
 	}
 
 	/// Returns the total span between the first and last keyframes in milliseconds.
+	@Inline
+	@NoGC
 	pub fun DurationMs(self) -> F64 {
 		self.EndTimeMs() - self.StartTimeMs()
 	}
 
 	/// Returns the keyframe at `index`, or `.None` if out of bounds.
+	@Inline
+	@NoGC
 	pub fun KeyAt(self, index: I64) -> ?Keyframe {
 		if index < 0 || index >= self.keys.Len() {
 			return .None
@@ -74,20 +87,23 @@ def Track {
 	/// Evaluates the track at `timeMs`, clamping outside the first/last keyframe range.
 	///
 	/// `NaN` maps safely to the first keyframe's value.
+	@Inline
+	@NoGC
 	pub fun Sample(self, timeMs: F64) -> F64 {
-		let n = self.keys.Len()
-		if n == 1 || math.IsNaN(timeMs) || timeMs <= self.keys[0].timeMs {
+		let times = self.times
+		let n = times.Len()
+		if n == 1 || !(timeMs > times[0]) {
 			return self.keys[0].value
 		}
-		if timeMs >= self.keys[n - 1].timeMs {
+		if timeMs >= times[n - 1] {
 			return self.keys[n - 1].value
 		}
-		// Binary search for largest index lo such that keys[lo].timeMs <= timeMs.
+		// Binary search on compact 8-byte timestamps for largest lo with times[lo] <= timeMs.
 		var lo: I64 = 0
 		var hi: I64 = n - 1
 		for lo + 1 < hi {
-			let mid = lo + (hi - lo) / 2
-			if self.keys[mid].timeMs <= timeMs {
+			let mid = lo + ((hi - lo) >> 1)
+			if times[mid] <= timeMs {
 				lo = mid
 			} else {
 				hi = mid
@@ -95,9 +111,14 @@ def Track {
 		}
 		let k0 = self.keys[lo]
 		let k1 = self.keys[hi]
-		let span = k1.timeMs - k0.timeMs
-		let localT = (timeMs - k0.timeMs) / span
-		let eased = ApplyEasing(k0.easing, localT)
-		math.Lerp(k0.value, k1.value, eased)
+		let localT = (timeMs - k0.timeMs) / (k1.timeMs - k0.timeMs)
+		let eased = if localT <= 0.0 {
+			0.0
+		} else if localT >= 1.0 {
+			1.0
+		} else {
+			ApplyEasingInterior(k0.easing, localT)
+		}
+		k0.value + (k1.value - k0.value) * eased
 	}
 }
