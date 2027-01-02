@@ -62,10 +62,13 @@ jobs:
         run: lin fmt --check .
 
       - name: Static check
-        run: lin check --deny-warnings .
+        run: lin check --deny-warnings --include-tests .
 
       - name: Run tests
         run: lin test --no-cache -v .
+
+      - name: Run tests (opt speed)
+        run: lin test --no-cache --opt speed -v .
 
       - name: Run tests with race detector
         if: runner.os != 'Windows'

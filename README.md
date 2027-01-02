@@ -14,7 +14,7 @@ Add `anim` to `lin.toml` (requires Lin `>= 0.22.0`):
 
 ```toml
 [dependencies]
-"lin-community/anim" = ">=0.1.5"
+"lin-community/anim" = ">=0.1.7"
 ```
 
 ## Quick Start

@@ -14,7 +14,7 @@
 
 ```toml
 [dependencies]
-"lin-community/anim" = ">=0.1.5"
+"lin-community/anim" = ">=0.1.7"
 ```
 
 ## 快速开始
