@@ -111,14 +111,24 @@ def Track {
 		}
 		let k0 = self.keys[lo]
 		let k1 = self.keys[hi]
-		let localT = (timeMs - k0.timeMs) / (k1.timeMs - k0.timeMs)
-		let eased = if localT <= 0.0 {
+		let span = k1.timeMs - k0.timeMs
+		let localT = if IsFiniteFast(span) && span > 0.0 {
+			(timeMs - k0.timeMs) / span
+		} else {
+			let halfSpan = k1.timeMs * 0.5 - k0.timeMs * 0.5
+			if halfSpan > 0.0 {
+				(timeMs * 0.5 - k0.timeMs * 0.5) / halfSpan
+			} else {
+				0.0
+			}
+		}
+		let eased = if !(localT > 0.0) {
 			0.0
 		} else if localT >= 1.0 {
 			1.0
 		} else {
 			ApplyEasingInterior(k0.easing, localT)
 		}
-		k0.value + (k1.value - k0.value) * eased
+		LerpFinite(k0.value, k1.value, eased)
 	}
 }

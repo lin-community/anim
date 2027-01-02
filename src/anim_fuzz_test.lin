@@ -1,0 +1,187 @@
+//! Grade-S boundary, IEEE-754 NaN/Inf fuzz, extreme-span, chaos, and concurrent read `--race` tests for `anim`.
+
+@file:When(BuildTarget.IS_TEST)
+
+import core.math
+import std.testing
+import std.sync
+
+@Test
+fun TestEasingFuzzNanInfAndExtremeBoundaries(t: ^testing.Test) {
+	let nan = 0.0 / 0.0
+	let posInf = 1.0 / 0.0
+	let negInf = -1.0 / 0.0
+	let probes: Slice[F64] = [
+		nan, negInf, -1.0e308, -10.0, -1.0e-308, -0.0, 0.0, 1.0e-308, 1.0e-15, 0.25, 0.5, 0.75,
+		1.0 - 1.0e-15, 1.0, 1.0 + 1.0e-15, 10.0, 1.0e308, posInf,
+	]
+	var ei: I64 = 0
+	for ei < ALL_EASINGS.Len() {
+		let e = ALL_EASINGS[ei]
+		t.Assert(ApplyEasing(e, nan) == 0.0, "NaN maps to 0.0")
+		t.Assert(ApplyEasing(e, negInf) == 0.0, "-Inf maps to 0.0")
+		t.Assert(ApplyEasing(e, -0.0) == 0.0, "-0.0 maps to 0.0")
+		t.Assert(ApplyEasing(e, posInf) == 1.0, "+Inf maps to 1.0")
+		var pi: I64 = 0
+		for pi < probes.Len() {
+			let y = ApplyEasing(e, probes[pi])
+			t.Assert(math.IsFinite(y), "easing output must always be finite")
+			pi += 1
+		}
+		ei += 1
+	}
+}
+
+@Test
+fun TestTweenExtremeSpanAndLoopOverflowNoNan(t: ^testing.Test) {
+	let nan = 0.0 / 0.0
+	let posInf = 1.0 / 0.0
+	let negInf = -1.0 / 0.0
+	let modes: Slice[TweenMode] = [.Once, .Loop, .PingPong]
+
+	// Extreme tiny duration + huge elapsedMs must never produce NaN via (+Inf - Floor(+Inf)).
+	var mi: I64 = 0
+	for mi < modes.Len() {
+		var tw = match Tween.New(-1.0e308, 1.0e308, 1.0e-308, .CubicInOut, modes[mi]) {
+			.Ok(v) => v
+			.Err(e) => panic e.ToString()
+		}
+		t.Assert(math.IsFinite(tw.SampleAt(1.0e308)), "SampleAt huge elapsed finite")
+		t.Assert(math.IsFinite(tw.SampleAt(posInf)), "SampleAt +Inf finite")
+		t.Assert(math.IsFinite(tw.SampleAt(negInf)), "SampleAt -Inf finite")
+		t.Assert(math.IsFinite(tw.SampleAt(nan)), "SampleAt NaN finite")
+
+		let v1 = tw.Update(1.0e308)
+		t.Assert(math.IsFinite(v1), "Update huge dt finite")
+		let v2 = tw.Update(nan)
+		t.Assert(math.IsFinite(v2), "Update NaN ignored safely")
+		let v3 = tw.Update(posInf)
+		t.Assert(math.IsFinite(v3), "Update +Inf ignored safely")
+		let v4 = tw.Update(-50.0)
+		t.Assert(math.IsFinite(v4), "Update negative ignored safely")
+		let v5 = tw.Seek(1.0e308)
+		t.Assert(math.IsFinite(v5), "Seek huge time finite")
+		let v6 = tw.Seek(nan)
+		t.Assert(math.IsFinite(v6), "Seek NaN keeps finite state")
+		mi += 1
+	}
+}
+
+@Test
+fun TestTrackExtremeTimestampAndValueSpan(t: ^testing.Test) {
+	let keys: List[Keyframe] = [
+		Keyframe{ timeMs: -1.0e308; value: -1.0e308; easing: .Linear },
+		Keyframe{ timeMs: 0.0; value: 0.0; easing: .SineInOut },
+		Keyframe{ timeMs: 1.0e308; value: 1.0e308; easing: .QuadOut },
+	]
+	let tr = match Track.New(keys) {
+		.Ok(v) => v
+		.Err(e) => panic e.ToString()
+	}
+	let samples: Slice[F64] = [
+		0.0 / 0.0, -1.0 / 0.0, -1.0e308, -5.0e307, 0.0, 5.0e307, 1.0e308, 1.0 / 0.0,
+	]
+	var i: I64 = 0
+	for i < samples.Len() {
+		let v = tr.Sample(samples[i])
+		t.Assert(math.IsFinite(v), "extreme Track.Sample must stay finite")
+		i += 1
+	}
+}
+
+@Test
+fun TestTimelineChaosStormAndResetParity(t: ^testing.Test) {
+	var tl = Timeline.New()
+	let tw = match Tween.New(0.0, 100.0, 500.0, .BackOut, .Once) {
+		.Ok(v) => v
+		.Err(e) => panic e.ToString()
+	}
+	_ = match tl.AddTween("hero", 10.0, tw) {
+		.Ok(_) => .()
+		.Err(e) => panic e.ToString()
+	}
+	// Insert 256 events in deterministic scrambled order.
+	var i: I64 = 0
+	for i < 256 {
+		let scrambled = ((i * 97 + 31) % 256) as F64 * 2.0
+		_ = match tl.AddEvent(scrambled, "ev-" + i.ToString()) {
+			.Ok(_) => .()
+			.Err(e) => panic e.ToString()
+		}
+		i += 1
+	}
+
+	let nan = 0.0 / 0.0
+	let posInf = 1.0 / 0.0
+	var totalFired: I64 = 0
+	var step: I64 = 0
+	for step < 120 {
+		// Inject hostile dt values every 5th tick.
+		if step % 5 == 0 {
+			t.Equal(tl.Update(nan).Len(), 0)
+			t.Equal(tl.Update(posInf).Len(), 0)
+			t.Equal(tl.Update(-10.0).Len(), 0)
+		}
+		let fired = tl.Update(5.0)
+		totalFired += fired.Len()
+		step += 1
+	}
+	t.Equal(totalFired, 256)
+	t.Assert(tl.IsDone(), "all tweens and events completed after chaos storm")
+
+	// Reset and re-run to verify deterministic parity.
+	tl.Reset()
+	t.Assert(!tl.IsDone(), "reset arms timeline")
+	let firedAll = tl.Update(1000.0)
+	t.Equal(firedAll.Len(), 256)
+	t.Assert(tl.IsDone(), "re-run after reset completes deterministically")
+}
+
+@When(BuildTarget.HAS_THREADS)
+@Test
+fun TestConcurrentReadTrackAndEasingRace(t: ^testing.Test) {
+	let keys = List[Keyframe].WithCapacity(32)
+	var i: I64 = 0
+	for i < 32 {
+		keys.Push(Keyframe{ timeMs: (i * 10) as F64; value: (i * 3) as F64; easing: .CubicInOut })
+		i += 1
+	}
+	let tr = match Track.New(keys) {
+		.Ok(v) => v
+		.Err(e) => panic e.ToString()
+	}
+	let wg = sync.WaitGroup.New()
+	let okCount = Mutex[I64].New(0)
+	var w: I64 = 0
+	for w < 4 {
+		let wid = w
+		wg.Add(1)
+		_ = spawn {
+			var localOk = true
+			var k: I64 = 0
+			for k < 500 {
+				let ts = ((k + wid * 7) % 350) as F64 - 10.0
+				let v = tr.Sample(ts)
+				if !math.IsFinite(v) {
+					localOk = false
+				}
+				let e = ApplyEasing(ALL_EASINGS[k % ALL_EASINGS.Len()], (k % 101) as F64 / 100.0)
+				if !math.IsFinite(e) {
+					localOk = false
+				}
+				k += 1
+			}
+			if localOk {
+				okCount.With { c =>
+					*c = *c + 1
+					.()
+				}
+			}
+			wg.Done()
+		}
+		w += 1
+	}
+	wg.Wait()
+	let passed = okCount.With { c => *c }
+	t.Equal(passed, 4)
+}

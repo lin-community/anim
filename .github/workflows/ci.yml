@@ -61,8 +61,12 @@ jobs:
       - name: Format check
         run: lin fmt --check .
 
-      - name: Static check
-        run: lin check --deny-warnings --include-tests .
+      - name: Static check (native + tests + cross-targets)
+        run: |
+          lin check --deny-warnings --include-tests .
+          lin check --deny-warnings --target x86_64-linux .
+          lin check --deny-warnings --target x86_64-windows .
+          lin check --deny-warnings --target wasm32-wasi .
 
       - name: Run tests
         run: lin test --no-cache -v .
@@ -73,6 +77,10 @@ jobs:
       - name: Run tests with race detector
         if: runner.os != 'Windows'
         run: lin test --no-cache --race -v .
+
+      - name: Run tests with UBSan
+        if: runner.os != 'Windows'
+        run: lin test --no-cache --ubsan -v .
 
   benchmark:
     name: Benchmark (ubuntu-latest)

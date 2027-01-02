@@ -82,14 +82,14 @@ fun Example() {
 
 ## Performance Baselines
 
-Measured with `lin bench --opt speed --samples 5 --time 300ms .` on `Lin 0.22.0-rc.1` (Apple Silicon `aarch64-macos`, `0.1.4 -> 0.1.5`, `0 unsafe`):
+Measured with `lin bench --opt speed --samples 3 --time 150ms .` on `Lin 0.22.0` (`aarch64-macos`, `v0.1.8`, `0 unsafe`, `0 FFI`):
 
-| Benchmark | `0.1.4` Median | `0.1.5` Median | Speedup | B/op | allocs/op |
-| :--- | ---: | ---: | ---: | ---: | ---: |
-| `BenchTrackSample` (256 binary-search samples / 64 keys) | `9.6 us` | `5.6 us` | **1.71×** | `0 B` | `0` |
-| `BenchEasingAll13` (8 × 13 curves) | `4.0 us` | `2.8 us` | **1.43×** | `0 B` | `0` |
-| `BenchTimelineUpdate` (setup 8 tweens + 16 events + 100 updates) | `49.8 us` | `38.6 us` | **1.29×** | `7.7 KB` | `170` |
-| `BenchTweenStep10k` (10,000 `CubicInOut` PingPong steps) | `508.3 us` | `407.2 us` | **1.25×** | `0 B` | `0` |
+| Benchmark | Median | Mean | B/op | allocs/op |
+| :--- | ---: | ---: | ---: | ---: |
+| `BenchEasingAll13` (8 × 13 curves) | `3.5 us` | `3.5 us` | `0 B` | `0` |
+| `BenchTrackSample` (256 binary-search samples / 64 keys) | `11.1 us` | `11.1 us` | `0 B` | `0` |
+| `BenchTimelineUpdate` (setup 8 tweens + 16 events + 100 updates) | `57.9 us` | `58.5 us` | `7.8 KB` | `172` |
+| `BenchTweenStep10k` (10,000 `CubicInOut` PingPong steps) | `951.8 us` | `946.8 us` | `0 B` | `0` |
 
 `BenchTimelineUpdate` measures full construction (`Timeline.New`, 8 tween names, 16 event names) plus 100 calls to `Update(8.0)` returning `List[String]`, so all allocations come from timeline setup and per-frame `List[String]` return headers.
 
@@ -104,10 +104,15 @@ Measured with `lin bench --opt speed --samples 5 --time 300ms .` on `Lin 0.22.0-
 
 ```bash
 lin fmt --check .
-lin check --deny-warnings .
+lin check --deny-warnings --include-tests .
+lin check --deny-warnings --target x86_64-linux .
+lin check --deny-warnings --target x86_64-windows .
+lin check --deny-warnings --target wasm32-wasi .
 lin test --no-cache -v .
+lin test --no-cache --opt speed -v .
 lin test --no-cache --race -v .
-lin bench . --samples 5 --time 200ms
+lin test --no-cache --ubsan -v .
+lin bench --opt speed --samples 3 --time 150ms .
 ```
 
 ## License
